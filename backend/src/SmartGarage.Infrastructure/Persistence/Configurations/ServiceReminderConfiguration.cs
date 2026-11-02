@@ -19,7 +19,8 @@ public class ServiceReminderConfiguration : IEntityTypeConfiguration<ServiceRemi
         builder.Property(x => x.Status)
             .IsRequired()
             .HasConversion<int>()
-            .HasDefaultValue(ServiceReminderStatus.Pending);
+            .HasDefaultValue(ServiceReminderStatus.Pending)
+            .HasSentinel((ServiceReminderStatus)0);
 
         builder.Property(x => x.DueDateUtc).HasColumnType("datetime2");
         builder.Property(x => x.SentAtUtc).HasColumnType("datetime2");

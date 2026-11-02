@@ -23,7 +23,8 @@ public class PaymentConfiguration : IEntityTypeConfiguration<Payment>
         builder.Property(x => x.Status)
             .IsRequired()
             .HasConversion<int>()
-            .HasDefaultValue(PaymentStatus.Created);
+            .HasDefaultValue(PaymentStatus.Created)
+            .HasSentinel((PaymentStatus)0);
 
         builder.Property(x => x.StripePaymentIntentId).IsRequired().HasMaxLength(120);
         builder.Property(x => x.StripeChargeId).HasMaxLength(120);

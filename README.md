@@ -110,22 +110,54 @@ API namjerno radi preko običnog HTTP-a. Upute (sekcija 9.2) to preporučuju jer
 
 ## Pokretanje kroz Docker
 
-> Dolazi u Fazi 14. Tada će jedna komanda dizati kompletan sistem:
+Jedna komanda diže kompletan sistem:
 
 ```bash
-docker compose up --build -d
+cp .env.example .env      # pa popuni ključeve iz tabele iznad
+docker compose up -d --build
 ```
 
-Servisi: `sqlserver`, `rabbitmq`, `mailhog`, `api`, `worker` — svi na istoj mreži, sa healthcheck-ovima i eksplicitno verzionisanim image tagovima.
+| Servis | Image | Adresa na računaru |
+|---|---|---|
+| `sqlserver` | `mcr.microsoft.com/mssql/server:2022-CU16-ubuntu-22.04` | `localhost,${SQLSERVER_HOST_PORT}` (SSMS, korisnik `sa`) |
+| `rabbitmq` | `rabbitmq:3.13.7-management-alpine` | upravljanje na http://localhost:15672 |
+| `mailhog` | `mailhog/mailhog:v1.0.1` | poslani e-mailovi na http://localhost:8025 |
+| `api` | `smartgarage-api:1.0.0` (gradi se iz `backend/src/SmartGarage.API/Dockerfile`) | http://localhost:5000, Swagger na `/swagger` |
+| `worker` | `smartgarage-worker:1.0.0` (gradi se iz `backend/src/SmartGarage.Worker/Dockerfile`) | nema HTTP pristupa |
+
+- Svi servisi su na mreži `smartgarage-net` i imaju healthcheck. Nijedan image nema tag `:latest`.
+- Redoslijed pokretanja čuvaju healthcheck-ovi:
+  1. SQL Server i RabbitMQ;
+  2. API, koji primijeni migracije i seed podatke;
+  3. Worker, tek kad je API zdrav.
+
+  Zato migracije pokreće samo API i nikad ne idu paralelno.
+- **Prvo pokretanje traje nekoliko minuta**, jer seed upisuje oko 650 rezervacija sa historijom. API se dotad prikazuje kao `starting`; `docker compose ps` pokazuje kad postane `healthy`.
+- Unutar mreže servisi se nalaze po imenu. Compose zato nadjačava adrese iz `.env` (`DB_HOST`, `RABBITMQ_HOST`, `SMTP_HOST` i portove), pa isti `.env` radi i u Dockeru i lokalno.
+- Podaci preživljavaju restart u volumenima:
+  - `sqlserver-data`: baza;
+  - `rabbitmq-data`: poruke;
+  - `uploads`: slike usluga i profilne slike.
+
+  Kompletan reset: `docker compose down -v`.
+- API i Worker rade kao neprivilegovani korisnik. API image ima instalirane fontove (DejaVu), jer bez njih PDF izvještaji ne mogu prikazati č, ć, š, đ i ž.
+- Worker nema HTTP port. Dok je spojen na RabbitMQ, svakih 15 s obnavlja fajl u `/tmp`, a healthcheck provjerava da fajl nije stariji od minute.
+
+SQL Server kontejner traži najmanje 2 GB memorije. Na Windowsu to znači da Docker Desktop (WSL) mora imati dodijeljeno barem toliko.
 
 ---
 
 ## Pokretanje iz Visual Studia
 
+API i Worker mogu raditi i izvan Dockera. Iz Dockera tada trebaju samo infrastrukturni servisi:
+
 ```bash
+docker compose up -d sqlserver rabbitmq mailhog
 dotnet restore
 dotnet build
 ```
+
+Sa `.env.example` vrijednostima (`DB_HOST=localhost`, `DB_TRUSTED_CONNECTION=false`) API se spaja na SQL Server iz kontejnera. Za lokalni SQL Server sa Windows prijavom postavi `DB_TRUSTED_CONNECTION=true`; tada se `sqlserver` ne mora dizati.
 
 Zatim postavi **oba** projekta kao startup (desni klik na rješenje → *Configure Startup Projects* → *Multiple startup projects*):
 

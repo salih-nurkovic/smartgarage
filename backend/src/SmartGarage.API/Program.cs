@@ -18,11 +18,16 @@ using SmartGarage.Infrastructure.Persistence.Seeding;
 // ---------------------------------------------------------------------------
 
 const int LogFilesKept = 7;
+const int DefaultHttpPort = 5000;
 
 // .env is loaded before anything else: it is the only source of configuration.
 var envFile = DotEnvLoader.Load(AppContext.BaseDirectory);
 
 var builder = WebApplication.CreateBuilder(args);
+
+// The port comes from .env like everything else. Listening on every interface is what lets
+// the Android emulator (10.0.2.2) and a Docker port mapping reach the API.
+builder.WebHost.UseUrls($"http://*:{builder.Configuration.GetValue("API_HTTP_PORT", DefaultHttpPort)}");
 
 // --- Logging ---------------------------------------------------------------
 // The code depends on ILogger<T> only; Serilog is the implementation behind it.
@@ -31,6 +36,9 @@ builder.Host.UseSerilog((context, services, configuration) => configuration
     .MinimumLevel.Is(ParseLogLevel(context.Configuration["LOG_LEVEL"]))
     .MinimumLevel.Override("Microsoft.AspNetCore", LogEventLevel.Warning)
     .MinimumLevel.Override("Microsoft.EntityFrameworkCore.Database.Command", LogEventLevel.Warning)
+    // Identity's password-reset token is made and spent within one request, so the Data
+    // Protection keys never need to outlive the process and its warnings about that are noise.
+    .MinimumLevel.Override("Microsoft.AspNetCore.DataProtection", LogEventLevel.Error)
     .Enrich.FromLogContext()
     .Enrich.WithProperty("Source", "API")
     .ReadFrom.Services(services)

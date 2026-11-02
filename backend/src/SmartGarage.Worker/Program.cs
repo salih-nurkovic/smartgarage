@@ -14,9 +14,9 @@ using SmartGarage.Worker.Extensions;
 //  say outright that a BackgroundService inside the API does not count as a
 //  second service.
 //
-//  The Worker talks to the API only through RabbitMQ and has no HTTP surface
-//  besides its health port. Consumers and Quartz jobs are registered in
-//  AddWorkerServices().
+//  The Worker talks to the API only through RabbitMQ and has no HTTP surface;
+//  Docker learns that it is healthy from a heartbeat file (HealthHeartbeat).
+//  Consumers and Quartz jobs are registered in AddWorkerServices().
 // ---------------------------------------------------------------------------
 
 const int LogFilesKept = 7;
@@ -28,6 +28,9 @@ var builder = Host.CreateApplicationBuilder(args);
 builder.Services.AddSerilog((services, configuration) => configuration
     .MinimumLevel.Is(ParseLogLevel(builder.Configuration["LOG_LEVEL"]))
     .MinimumLevel.Override("Microsoft", LogEventLevel.Warning)
+    // Identity's password-reset token is made and spent within one request, so the Data
+    // Protection keys never need to outlive the process and its warnings about that are noise.
+    .MinimumLevel.Override("Microsoft.AspNetCore.DataProtection", LogEventLevel.Error)
     .Enrich.FromLogContext()
     .Enrich.WithProperty("Source", "Worker")
     .ReadFrom.Services(services)

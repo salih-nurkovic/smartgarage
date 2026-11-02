@@ -26,6 +26,9 @@ public sealed class RabbitMqConnection : IAsyncDisposable
         _logger = logger;
     }
 
+    /// <summary>Whether the connection is up right now; what the Worker's health check reports.</summary>
+    public bool IsConnected => _connection is { IsOpen: true };
+
     public async Task<IChannel> CreateChannelAsync(CancellationToken ct)
     {
         var connection = await GetConnectionAsync(ct);

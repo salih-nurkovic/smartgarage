@@ -1,9 +1,46 @@
 name: smartgarage
 
-# Infrastruktura koju API i Worker trebaju. Sve vrijednosti dolaze iz .env,
-# a svaki image ima eksplicitnu verziju (upute, sekcija 3.2: nikada :latest).
+# The whole system: SQL Server, RabbitMQ, MailHog, the API and the Worker.
+#
+#   docker compose up -d --build              everything
+#   docker compose up -d rabbitmq mailhog     only the broker and the mail catcher, for running
+#                                             the API and the Worker from Visual Studio
+#
+# Every value comes from .env, and every image has an explicit version - never :latest
+# (instructions, 3.2). Inside the network the services find each other by name, so the
+# addresses .env gives for local development (localhost) are overridden below.
+
+x-backend-environment: &backend-environment
+  DB_HOST: sqlserver
+  DB_PORT: "1433"
+  DB_TRUSTED_CONNECTION: "false"
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_PORT: "5672"
+  SMTP_HOST: mailhog
+  SMTP_PORT: "1025"
 
 services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-CU16-ubuntu-22.04
+    container_name: smartgarage-sqlserver
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD}
+      MSSQL_PID: ${MSSQL_PID}
+    ports:
+      - "${SQLSERVER_HOST_PORT}:1433"
+    volumes:
+      - sqlserver-data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -b -Q \"SELECT 1\" -o /dev/null"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+      start_period: 30s
+    networks:
+      - smartgarage-net
+
   rabbitmq:
     image: rabbitmq:3.13.7-management-alpine
     container_name: smartgarage-rabbitmq
@@ -24,7 +61,7 @@ services:
     networks:
       - smartgarage-net
 
-  # Hvata sve e-mailove koje Worker posalje; citaju se na http://localhost:8025.
+  # Catches every e-mail the Worker sends; they are read at http://localhost:8025.
   mailhog:
     image: mailhog/mailhog:v1.0.1
     container_name: smartgarage-mailhog
@@ -32,6 +69,73 @@ services:
     ports:
       - "${SMTP_PORT}:1025"
       - "${MAILHOG_UI_PORT}:8025"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8025 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - smartgarage-net
+
+  api:
+    image: smartgarage-api:1.0.0
+    build:
+      context: .
+      dockerfile: backend/src/SmartGarage.API/Dockerfile
+    container_name: smartgarage-api
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      <<: *backend-environment
+    ports:
+      - "${API_HTTP_PORT}:${API_HTTP_PORT}"
+    volumes:
+      - uploads:/app/wwwroot/uploads
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      mailhog:
+        condition: service_started
+    # /health answers only once the migrations and the seed data are in. The first start
+    # seeds about 650 appointments, which takes well over a minute, hence the long grace
+    # period: a shorter one would mark the API unhealthy and the Worker would never start.
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:${API_HTTP_PORT}/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 300s
+    networks:
+      - smartgarage-net
+
+  worker:
+    image: smartgarage-worker:1.0.0
+    build:
+      context: .
+      dockerfile: backend/src/SmartGarage.Worker/Dockerfile
+    container_name: smartgarage-worker
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      <<: *backend-environment
+      # A plain .NET host reads DOTNET_ENVIRONMENT, not the ASP.NET Core variable.
+      DOTNET_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT}
+    # The API creates the schema; the Worker starts only after it is up, so the two never
+    # migrate the same database at once.
+    depends_on:
+      api:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    # HealthHeartbeat touches this file while the Worker is connected to RabbitMQ.
+    healthcheck:
+      test: ["CMD-SHELL", "find /tmp/smartgarage-worker.alive -mmin -1 | grep -q ."]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
     networks:
       - smartgarage-net
 
@@ -40,4 +144,6 @@ networks:
     driver: bridge
 
 volumes:
+  sqlserver-data:
   rabbitmq-data:
+  uploads:

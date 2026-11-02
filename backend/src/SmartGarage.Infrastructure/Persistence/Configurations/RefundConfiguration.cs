@@ -24,7 +24,8 @@ public class RefundConfiguration : IEntityTypeConfiguration<Refund>
         builder.Property(x => x.Status)
             .IsRequired()
             .HasConversion<int>()
-            .HasDefaultValue(RefundStatus.Pending);
+            .HasDefaultValue(RefundStatus.Pending)
+            .HasSentinel((RefundStatus)0);
 
         builder.Property(x => x.StripeRefundId).IsRequired().HasMaxLength(120);
         builder.Property(x => x.RequestedAtUtc).IsRequired().HasColumnType("datetime2");

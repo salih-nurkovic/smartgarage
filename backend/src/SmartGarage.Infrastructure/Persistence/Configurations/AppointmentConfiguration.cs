@@ -25,12 +25,16 @@ public class AppointmentConfiguration : IEntityTypeConfiguration<Appointment>
         builder.Property(x => x.Status)
             .IsRequired()
             .HasConversion<int>()
-            .HasDefaultValue(AppointmentStatus.Pending);
+            .HasDefaultValue(AppointmentStatus.Pending)
+            // The enums start at 1, so 0 can only mean "never set"; only then does the database
+            // default apply. The same holds for every status with a default.
+            .HasSentinel((AppointmentStatus)0);
 
         builder.Property(x => x.PaymentStatus)
             .IsRequired()
             .HasConversion<int>()
-            .HasDefaultValue(AppointmentPaymentStatus.Unpaid);
+            .HasDefaultValue(AppointmentPaymentStatus.Unpaid)
+            .HasSentinel((AppointmentPaymentStatus)0);
 
         builder.Property(x => x.TotalPrice).IsRequired().HasColumnType("decimal(18,2)");
 

@@ -13,6 +13,7 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<EmailConsumer>();
         services.AddHostedService<NotificationConsumer>();
         services.AddHostedService<DeadLetterConsumer>();
+        services.AddHostedService<HealthHeartbeat>();
 
         // Schedules come from .env as Quartz cron expressions, so how often a job runs can be
         // changed without rebuilding.
