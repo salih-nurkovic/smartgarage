@@ -1,6 +1,8 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
@@ -24,6 +26,8 @@ public static class ServiceCollectionExtensions
 {
     public const string CorsPolicyName = "SmartGarageCors";
 
+    private const int DefaultAuthPermitsPerMinute = 20;
+
     private static readonly string[] UnreadableValueMessages = ["Vrijednost nije u ispravnom formatu."];
 
     public static IServiceCollection AddApiServices(
@@ -41,6 +45,7 @@ public static class ServiceCollectionExtensions
 
         services.AddJwtAuthentication();
         services.AddRolePolicies();
+        services.AddAnonymousRateLimit(configuration);
         services.AddCorsPolicy(configuration);
         services.AddRealtime();
 
@@ -58,10 +63,20 @@ public static class ServiceCollectionExtensions
 
         services
             .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-            .AddJwtBearer();
+            .AddJwtBearer()
+            .AddJwtBearer(AuthSchemes.RefreshSession)
+            .AddScheme<AuthenticationSchemeOptions, StripeSignatureHandler>(AuthSchemes.StripeSignature, null);
 
+        services.ConfigureBearer(JwtBearerDefaults.AuthenticationScheme, validateLifetime: true);
+
+        // Renewing a session means presenting its access token after that token has expired,
+        // so this scheme checks everything about the token except its lifetime.
+        services.ConfigureBearer(AuthSchemes.RefreshSession, validateLifetime: false);
+    }
+
+    private static void ConfigureBearer(this IServiceCollection services, string scheme, bool validateLifetime) =>
         services
-            .AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
+            .AddOptions<JwtBearerOptions>(scheme)
             .Configure<IOptions<JwtOptions>>((bearer, jwtOptions) =>
             {
                 var jwt = jwtOptions.Value;
@@ -88,7 +103,7 @@ public static class ServiceCollectionExtensions
                     ValidateAudience = true,
                     ValidAudience = jwt.Audience,
 
-                    ValidateLifetime = true,
+                    ValidateLifetime = validateLifetime,
                     RequireExpirationTime = true,
 
                     // The default five minutes of tolerance would keep a 15-minute token
@@ -99,6 +114,30 @@ public static class ServiceCollectionExtensions
                     RoleClaimType = AppClaims.Role,
                 };
             });
+
+    // Sign-in, registration and password reset are the only endpoints a signed-out caller can
+    // reach, so they are the ones a password-guessing or e-mail-flooding script would hit.
+    private static void AddAnonymousRateLimit(this IServiceCollection services, IConfiguration configuration)
+    {
+        var permitsPerMinute = configuration.GetValue("AUTH_RATE_LIMIT_PER_MINUTE", DefaultAuthPermitsPerMinute);
+
+        services.AddRateLimiter(options =>
+        {
+            options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            options.OnRejected = (context, _) => new ValueTask(ApiErrorWriter.WriteAsync(
+                context.HttpContext,
+                StatusCodes.Status429TooManyRequests,
+                "Previše pokušaja u kratkom vremenu. Sačekajte minutu pa pokušajte ponovo."));
+
+            options.AddPolicy(RateLimitPolicies.Anonymous, context => RateLimitPartition.GetFixedWindowLimiter(
+                context.Connection.RemoteIpAddress?.ToString() ?? string.Empty,
+                _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = permitsPerMinute,
+                    Window = TimeSpan.FromMinutes(1),
+                    QueueLimit = 0,
+                }));
+        });
     }
 
     private static void AddRealtime(this IServiceCollection services)

@@ -5,7 +5,7 @@ Informacioni sistem za digitalizaciju zakazivanja i upravljanja servisnim usluga
 **Student:** Salih Nurković, **IB220014**
 **Predmet:** Razvoj softvera II — Fakultet informacijskih tehnologija, Univerzitet „Džemal Bijedić" u Mostaru
 
-> **Status:** REST API, Worker, sistem preporuka, mobilna i desktop aplikacija i PDF izvještaji su završeni. Kompletan Docker setup je u izradi.
+> **Status:** završeno. Gotovi buildovi i šifrovana konfiguracija nalaze se u GitHub Release-u, vidi [Gotovi buildovi](#gotovi-buildovi).
 
 ---
 
@@ -19,6 +19,7 @@ Informacioni sistem za digitalizaciju zakazivanja i upravljanja servisnim usluga
 - [Baza podataka](#baza-podataka)
 - [Mobilna aplikacija](#mobilna-aplikacija)
 - [Desktop aplikacija](#desktop-aplikacija)
+- [Gotovi buildovi](#gotovi-buildovi)
 - [Test korisnici](#test-korisnici)
 - [Uloge](#uloge)
 - [Stripe](#stripe)
@@ -94,7 +95,7 @@ Zatim u `.env` popuni:
 | `STRIPE_WEBHOOK_SECRET` | `whsec_...`, vidi [Stripe](#stripe) |
 | `MSSQL_SA_PASSWORD` | Lozinka za SQL Server kontejner |
 
-`.env` je u `.gitignore` i **ne postavlja se u GitHub Release**. Za predaju se umjesto njega prilaže `.env-tajne.zip` zaštićen šifrom, a šifra se predaje na DL sistem.
+`.env` je u `.gitignore` i **ne postavlja se u GitHub Release**. Umjesto njega je u repozitoriju `.env-tajne.zip` zaštićen šifrom, a šifra se predaje na DL sistem.
 
 ### Valuta
 
@@ -105,6 +106,23 @@ Naziv, adresa i telefon servisa (`GARAGE_NAME`, `GARAGE_ADDRESS`, `GARAGE_PHONE`
 ### Zašto nema HTTPS-a
 
 API namjerno radi preko običnog HTTP-a. Upute (sekcija 9.2) to preporučuju jer self-signed certifikati mogu isteći ili biti nevalidni u trenutku pregleda rada. `UseHttpsRedirection()` se nigdje ne poziva.
+
+### Pristup bez prijave
+
+`[AllowAnonymous]` imaju samo endpointi koje korisnik zove prije nego što ima token:
+
+| Endpoint | Zaštita |
+|---|---|
+| `POST /api/auth/register`, `POST /api/auth/login` | Ograničenje broja zahtjeva po IP adresi (`AUTH_RATE_LIMIT_PER_MINUTE`, odgovor 429) i zaključavanje naloga nakon `LOCKOUT_MAX_FAILED_ATTEMPTS` pogrešnih lozinki |
+| `POST /api/auth/forgot-password`, `POST /api/auth/reset-password` | Isto ograničenje; kod je hashiran, ističe i ima ograničen broj pokušaja. Korisnik koji je zaboravio lozinku ne može imati token. |
+| `GET /health` | Vraća samo `Healthy`; zove ga Docker healthcheck iz kontejnera |
+
+Ostala dva endpointa bez običnog JWT-a ipak traže dokaz identiteta:
+
+- `POST /api/auth/refresh` traži access token iste sesije (potpis, izdavač i publika se provjeravaju, istek ne), pa ukradeni refresh token sam po sebi ne vrijedi ništa.
+- `POST /api/webhooks/stripe` se autentifikuje HMAC potpisom (`Stripe-Signature`); zahtjev bez ispravnog potpisa dobije 401 prije kontrolera.
+
+Spisak čuva test `EndpointAuthorizationTests`: svaki novi anonimni endpoint ruši test dok se svjesno ne doda.
 
 ---
 
@@ -307,6 +325,28 @@ Testovi su isti kao kod mobilne aplikacije: `flutter analyze`, `flutter test` i 
 
 ---
 
+## Gotovi buildovi
+
+GitHub Release sadrži jednu ZIP arhivu, `fit-build-2026-11-03.zip`, sa buildovima na istim putanjama kao u projektu:
+
+| Putanja u arhivi | Sadržaj |
+|---|---|
+| `mobile/smartgarage_mobile/build/app/outputs/flutter-apk/app-release.apk` | Android aplikacija |
+| `desktop/smartgarage_desktop/build/windows/x64/runner/Release/` | Windows aplikacija, pokreće se `smartgarage_desktop.exe` |
+
+`.env` nije dio repozitorija ni Release-a. Umjesto njega je u korijenu repozitorija `.env-tajne.zip`, zaštićen šifrom koja je predata na DL sistem.
+
+Pokretanje:
+
+1. Raspakuj `.env-tajne.zip` u korijen repozitorija, tako da `.env` stoji pored `docker-compose.yml`.
+2. Pokreni `docker compose up -d --build` i sačekaj da `docker compose ps` pokaže sve servise kao `healthy`. Prvo pokretanje traje nekoliko minuta zbog seeda.
+3. **Android:** prevuci `app-release.apk` na prozor emulatora. Aplikacija API traži na `http://10.0.2.2:5000`, a to je adresa računara viđena iz emulatora. Prijava: `mobile` / `test`.
+4. **Windows:** pokreni `smartgarage_desktop.exe` iz `Release` foldera. Aplikacija API traži na `http://localhost:5000`. Prijava: `desktop` / `test`.
+
+Buildovi su napravljeni nakon `flutter clean` (`flutter build apk --release`, `flutter build windows --release`). Build fajlovi nisu dio git historije.
+
+---
+
 ## Test korisnici
 
 > Nalozi se kreiraju seederom pri prvom pokretanju API-ja. Prijava ide **korisničkim imenom**, ne e-mailom.
@@ -347,14 +387,13 @@ Uloga se **nikada** ne prima sa klijenta — `RegisterRequest` nema polje za ulo
 
 Plaćanje koristi **stvarni Stripe Sandbox**, ništa nije simulirano. Iznos određuje server iz snimljenih cijena stavki; klijent šalje samo `appointmentId`.
 
-Stripe ne može dosegnuti `localhost`, pa se za webhook-e koristi Stripe CLI:
+Stripe ne može dosegnuti `localhost`, pa webhook-e na API prosljeđuje [Stripe CLI](https://docs.stripe.com/stripe-cli). Prijava u Stripe nije potrebna, jer CLI koristi testni ključ iz `.env`:
 
 ```bash
-stripe login
-stripe listen --forward-to http://localhost:5000/api/webhooks/stripe
+stripe listen --api-key <STRIPE_SECRET_KEY iz .env> --forward-to http://localhost:5000/api/webhooks/stripe
 ```
 
-Komanda ispisuje `whsec_...` vrijednost koja ide u `STRIPE_WEBHOOK_SECRET`.
+`STRIPE_WEBHOOK_SECRET` u `.env` je već postavljen. To je `whsec_...` vrijednost koju ova komanda ispisuje, a za isti ključ uvijek je ista. Dok CLI radi, plaćanje se potvrđuje u trenutku kad Stripe pošalje `payment_intent.succeeded`. Svaki webhook ima provjeren HMAC potpis, a isti događaj se nikad ne obrađuje dvaput.
 
 Ako CLI nije pokrenut, plaćanje i dalje radi ispravno: mobilna aplikacija nakon PaymentSheet-a poziva `GET /api/payments/{id}`, koji status provjerava direktno kod Stripe-a, a `PaymentReconciliationJob` u Worker-u svakih 15 minuta provjerava zaglavljena plaćanja. Potvrda plaćanja je u svakom slučaju serverska.
 

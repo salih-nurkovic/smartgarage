@@ -39,6 +39,14 @@ public sealed class SessionJwtBearerEvents : JwtBearerEvents
 
     public override async Task TokenValidated(TokenValidatedContext context)
     {
+        // The refresh endpoint is reached with the token of a session that may already have
+        // been rotated. Deciding about that is AuthService's job: a rotated session presented
+        // again means its tokens were copied, and every session of the user is ended.
+        if (context.Scheme.Name == AuthSchemes.RefreshSession)
+        {
+            return;
+        }
+
         var jwtId = context.Principal?.FindFirstValue(AppClaims.JwtId);
 
         if (jwtId is null

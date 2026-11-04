@@ -19,19 +19,16 @@ namespace SmartGarage.IntegrationTests.Security;
 [Collection(ApiTestGroup.Name)]
 public sealed class EndpointAuthorizationTests
 {
+    // Sign-in and registration, as the instructions allow, and password recovery, whose user
+    // by definition cannot sign in. All four are rate limited. The health check is what Docker
+    // calls from inside the container and answers nothing but "Healthy".
     private static readonly string[] IntentionallyAnonymous =
     [
         "POST api/auth/register",
         "POST api/auth/login",
-        "POST api/auth/refresh",
         "POST api/auth/forgot-password",
         "POST api/auth/reset-password",
-
-        // Stripe cannot send a JWT. The request is authenticated by its HMAC signature instead,
-        // checked before anything else is read from it.
-        "POST api/webhooks/stripe",
         "GET /health",
-        "GET /health/ready",
     ];
 
     private readonly IReadOnlyList<RouteEndpoint> _endpoints;

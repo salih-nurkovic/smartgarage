@@ -44,6 +44,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         Environment.SetEnvironmentVariable("DB_COMMAND_TIMEOUT_SECONDS", "180");
         Environment.SetEnvironmentVariable("UPLOADS_ROOT", _uploadsRoot);
 
+        // Every test signs in from the same in-memory "address"; the limit is tested on its own.
+        Environment.SetEnvironmentVariable("AUTH_RATE_LIMIT_PER_MINUTE", "100000");
+
         DotEnvLoader.Load(AppContext.BaseDirectory);
     }
 

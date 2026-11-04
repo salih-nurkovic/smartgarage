@@ -15,10 +15,12 @@ namespace SmartGarage.IntegrationTests.Auth;
 [Collection(ApiTestGroup.Name)]
 public sealed class SessionTests
 {
+    private readonly ApiFactory _factory;
     private readonly HttpClient _client;
 
     public SessionTests(ApiFactory factory)
     {
+        _factory = factory;
         _client = factory.CreateClient();
     }
 
@@ -38,8 +40,7 @@ public sealed class SessionTests
         (await _client.GetAsync("/api/profile", auth.AccessToken))
             .StatusCode.Should().Be(HttpStatusCode.Unauthorized);
 
-        var refresh = await _client.PostAsJsonAsync(
-            "/api/auth/refresh", new RefreshRequest { RefreshToken = auth.RefreshToken });
+        var refresh = await _client.RefreshAsync(auth.AccessToken, auth.RefreshToken);
         refresh.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
 
@@ -61,8 +62,7 @@ public sealed class SessionTests
     {
         var (original, _) = await _client.RegisterNewCustomerAsync();
 
-        var response = await _client.PostAsJsonAsync(
-            "/api/auth/refresh", new RefreshRequest { RefreshToken = original.RefreshToken });
+        var response = await _client.RefreshAsync(original.AccessToken, original.RefreshToken);
         response.StatusCode.Should().Be(HttpStatusCode.OK);
 
         var rotated = (await response.Content.ReadFromJsonAsync<AuthResponse>())!;
@@ -80,29 +80,69 @@ public sealed class SessionTests
     {
         var (original, _) = await _client.RegisterNewCustomerAsync();
 
-        var rotated = (await (await _client.PostAsJsonAsync(
-                "/api/auth/refresh", new RefreshRequest { RefreshToken = original.RefreshToken }))
+        var rotated = (await (await _client.RefreshAsync(original.AccessToken, original.RefreshToken))
             .Content.ReadFromJsonAsync<AuthResponse>())!;
 
         // Someone presents the old token again: it was copied, and nobody can tell by whom.
-        var replay = await _client.PostAsJsonAsync(
-            "/api/auth/refresh", new RefreshRequest { RefreshToken = original.RefreshToken });
+        var replay = await _client.RefreshAsync(original.AccessToken, original.RefreshToken);
         replay.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
 
         (await _client.GetAsync("/api/profile", rotated.AccessToken))
             .StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-        (await _client.PostAsJsonAsync(
-                "/api/auth/refresh", new RefreshRequest { RefreshToken = rotated.RefreshToken }))
+        (await _client.RefreshAsync(rotated.AccessToken, rotated.RefreshToken))
             .StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
 
     [Fact]
     public async Task Refresh_WithAnUnknownToken_Returns401()
     {
-        var response = await _client.PostAsJsonAsync(
-            "/api/auth/refresh", new RefreshRequest { RefreshToken = "izmisljen-token" });
+        var (auth, _) = await _client.RegisterNewCustomerAsync();
+
+        var response = await _client.RefreshAsync(auth.AccessToken, "izmisljen-token");
 
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task Refresh_IsNotAnonymous_AndNeedsTheAccessTokenOfTheSameSession()
+    {
+        var (owner, _) = await _client.RegisterNewCustomerAsync();
+        var (stranger, _) = await _client.RegisterNewCustomerAsync();
+
+        (await _client.RefreshAsync(accessToken: null, owner.RefreshToken))
+            .StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await _client.RefreshAsync(stranger.AccessToken, owner.RefreshToken))
+            .StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+        // Refusing a mismatched pair does not end the owner's session.
+        (await _client.RefreshAsync(owner.AccessToken, owner.RefreshToken))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Refresh_AcceptsTheSessionsAccessTokenAfterItHasExpired()
+    {
+        // Issued an hour ago, so the 15-minute access token is long expired.
+        _factory.Clock.Offset = TimeSpan.FromHours(-1);
+        AuthResponse expired;
+        try
+        {
+            (expired, _) = await _client.RegisterNewCustomerAsync();
+        }
+        finally
+        {
+            _factory.Clock.Offset = TimeSpan.Zero;
+        }
+
+        (await _client.GetAsync("/api/profile", expired.AccessToken))
+            .StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+        var renewed = await _client.RefreshAsync(expired.AccessToken, expired.RefreshToken);
+        renewed.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var fresh = (await renewed.Content.ReadFromJsonAsync<AuthResponse>())!;
+        (await _client.GetAsync("/api/profile", fresh.AccessToken))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     [Fact]

@@ -83,6 +83,7 @@ if (swaggerEnabled)
 // Deliberately no UseStaticFiles(): images are read only through endpoints that check
 // sign-in and ownership (instructions, 5), never straight from disk.
 app.UseCors(ServiceCollectionExtensions.CorsPolicyName);
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
@@ -91,10 +92,9 @@ app.UseAuthorization();
 app.MapControllers().RequireAuthorization();
 app.MapHub<NotificationHub>(NotificationHub.Path).RequireAuthorization();
 
-// Docker Compose uses these in its healthcheck, so the Worker does not start before
-// the API has applied the migrations.
+// Docker Compose calls this from inside the container, where there is no token, so the Worker
+// does not start before the API has applied the migrations. It answers only "Healthy".
 app.MapHealthChecks("/health").AllowAnonymous();
-app.MapHealthChecks("/health/ready").AllowAnonymous();
 
 // Migrations and seed data. Only the API does this; the Worker waits for the API to be
 // healthy, so two processes never migrate the same database at once.

@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using SmartGarage.API.Extensions;
 using SmartGarage.Application.Common;
 using SmartGarage.Application.Dtos.Auth;
 using SmartGarage.Application.Services;
@@ -9,10 +11,11 @@ namespace SmartGarage.API.Controllers;
 /// <summary>
 /// Registration, sign-in and password recovery.
 /// <para>
-/// These are the only anonymous endpoints in the API besides the health checks. Each one is
-/// something a person must be able to do precisely because they are not signed in: create an
-/// account, prove who they are, renew a session whose access token has expired, or recover a
-/// forgotten password. Credentials always travel in the POST body, never in the URL.
+/// Registration and sign-in are anonymous, as the instructions allow. So is password recovery,
+/// because its user is by definition someone who cannot sign in, and the instructions require
+/// it in the mobile application. All four are rate limited per address. Renewing a session is
+/// not anonymous: it needs the session's own access token, expired or not. Credentials always
+/// travel in the POST body, never in the URL.
 /// </para>
 /// </summary>
 [ApiController]
@@ -27,16 +30,18 @@ public sealed class AuthController : ControllerBase
     }
 
     [AllowAnonymous]
+    [EnableRateLimiting(RateLimitPolicies.Anonymous)]
     [HttpPost("register")]
     public async Task<ActionResult<AuthResponse>> Register(RegisterRequest request, CancellationToken ct) =>
         StatusCode(StatusCodes.Status201Created, await _auth.RegisterAsync(request, ct));
 
     [AllowAnonymous]
+    [EnableRateLimiting(RateLimitPolicies.Anonymous)]
     [HttpPost("login")]
     public async Task<ActionResult<AuthResponse>> Login(LoginRequest request, CancellationToken ct) =>
         Ok(await _auth.LoginAsync(request, ct));
 
-    [AllowAnonymous]
+    [Authorize(AuthenticationSchemes = AuthSchemes.RefreshSession)]
     [HttpPost("refresh")]
     public async Task<ActionResult<AuthResponse>> Refresh(RefreshRequest request, CancellationToken ct) =>
         Ok(await _auth.RefreshAsync(request, ct));
@@ -49,6 +54,7 @@ public sealed class AuthController : ControllerBase
     }
 
     [AllowAnonymous]
+    [EnableRateLimiting(RateLimitPolicies.Anonymous)]
     [HttpPost("forgot-password")]
     public async Task<ActionResult<MessageResponse>> ForgotPassword(
         ForgotPasswordRequest request,
@@ -61,6 +67,7 @@ public sealed class AuthController : ControllerBase
     }
 
     [AllowAnonymous]
+    [EnableRateLimiting(RateLimitPolicies.Anonymous)]
     [HttpPost("reset-password")]
     public async Task<ActionResult<MessageResponse>> ResetPassword(
         ResetPasswordRequest request,

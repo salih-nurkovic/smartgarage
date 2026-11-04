@@ -33,6 +33,20 @@ public static class ApiClientExtensions
         return (await response.Content.ReadFromJsonAsync<AuthResponse>())!;
     }
 
+    /// <summary>Renews a session the way the apps do: the session's access token plus its refresh token.</summary>
+    public static Task<HttpResponseMessage> RefreshAsync(
+        this HttpClient client,
+        string? accessToken,
+        string refreshToken)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/refresh")
+        {
+            Content = JsonContent.Create(new RefreshRequest { RefreshToken = refreshToken }),
+        };
+
+        return client.SendAsync(accessToken is null ? request : request.WithBearer(accessToken));
+    }
+
     /// <summary>Registers a customer with a name no other test has used.</summary>
     public static async Task<(AuthResponse Auth, string UserName)> RegisterNewCustomerAsync(
         this HttpClient client)

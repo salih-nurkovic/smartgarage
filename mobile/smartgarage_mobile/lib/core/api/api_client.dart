@@ -121,9 +121,11 @@ class ApiClient {
 
   Future<_RefreshOutcome> _refresh() async {
     try {
+      // The server renews only the session the access token belongs to, expired or not.
       final response = await _plain.post<Map<String, dynamic>>(
         '/api/auth/refresh',
         data: {'refreshToken': _tokens.refreshToken},
+        options: Options(headers: {'Authorization': 'Bearer ${_tokens.accessToken}'}),
       );
       final data = response.data!;
       await _tokens.save(data['accessToken'] as String, data['refreshToken'] as String);

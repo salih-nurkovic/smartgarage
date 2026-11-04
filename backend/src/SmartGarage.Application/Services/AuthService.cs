@@ -180,7 +180,9 @@ public sealed class AuthService : IAuthService
             .Include(t => t.User)
             .SingleOrDefaultAsync(t => t.TokenHash == hash, ct);
 
-        if (stored is null)
+        // The refresh token must belong to the very session whose access token came with it, so
+        // neither one is enough on its own to renew a session.
+        if (stored is null || stored.UserId != _currentUser.UserId || stored.JwtId != _currentUser.JwtId)
         {
             throw InvalidRefreshToken();
         }

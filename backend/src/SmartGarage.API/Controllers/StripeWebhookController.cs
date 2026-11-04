@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using SmartGarage.API.Extensions;
 using SmartGarage.Application.Services;
 
 namespace SmartGarage.API.Controllers;
@@ -7,9 +8,9 @@ namespace SmartGarage.API.Controllers;
 /// <summary>
 /// Where Stripe reports what happened to a payment.
 /// <para>
-/// The one write endpoint in the API without a JWT, because Stripe has no way to send one. It
-/// is not open for that: every request must carry a <c>Stripe-Signature</c> computed with the
-/// webhook secret, and one that does not verify is refused before anything in it is used.
+/// Stripe has no way to send a JWT, so the request is authenticated by its
+/// <c>Stripe-Signature</c> instead (<see cref="StripeSignatureHandler"/>). One that does not
+/// verify is answered 401 before the controller runs.
 /// </para>
 /// </summary>
 [ApiController]
@@ -25,7 +26,7 @@ public sealed class StripeWebhookController : ControllerBase
         _payments = payments;
     }
 
-    [AllowAnonymous]
+    [Authorize(AuthenticationSchemes = AuthSchemes.StripeSignature)]
     [HttpPost]
     public async Task<IActionResult> Receive(CancellationToken ct)
     {

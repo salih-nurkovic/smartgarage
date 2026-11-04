@@ -1,12 +1,8 @@
 # ---- Tajne: NIKADA u repozitorij ni u GitHub Release ----
+# Umjesto .env u repozitoriju je .env-tajne.zip (zaštićen šifrom, upute 9.2).
 .env
 *.env
 !.env.example
-.env-tajne.zip
-
-# ---- Lokalne razvojne biljeske i alati: nisu dio rada ----
-CLAUDE.md
-.claude/
 
 # ---- .NET ----
 bin/

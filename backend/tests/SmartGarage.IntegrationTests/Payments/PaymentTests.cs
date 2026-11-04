@@ -102,8 +102,8 @@ public sealed class PaymentTests
         var eventId = $"evt_{Guid.NewGuid():N}";
         var payload = FakeStripeGateway.EventFor(eventId, "payment_intent.succeeded", intentId);
 
-        (await PostWebhookAsync(payload, "t=1,v1=forged")).StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        (await PostWebhookAsync(payload, signature: null)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await PostWebhookAsync(payload, "t=1,v1=forged")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await PostWebhookAsync(payload, signature: null)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
 
         // Stripe retries deliveries; the second copy must be a harmless no-op.
         (await PostWebhookAsync(payload, FakeStripeGateway.ValidSignature)).StatusCode.Should().Be(HttpStatusCode.OK);

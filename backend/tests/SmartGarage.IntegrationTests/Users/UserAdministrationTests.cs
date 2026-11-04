@@ -94,8 +94,7 @@ public sealed class UserAdministrationTests
         (await _client.GetAsync("/api/profile", victim.AccessToken))
             .StatusCode.Should().Be(HttpStatusCode.Unauthorized);
 
-        (await _client.PostAsJsonAsync(
-                "/api/auth/refresh", new RefreshRequest { RefreshToken = victim.RefreshToken }))
+        (await _client.RefreshAsync(victim.AccessToken, victim.RefreshToken))
             .StatusCode.Should().Be(HttpStatusCode.Unauthorized);
 
         (await _client.PostAsJsonAsync(
