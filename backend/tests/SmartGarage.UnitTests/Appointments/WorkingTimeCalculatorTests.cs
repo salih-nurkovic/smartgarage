@@ -62,5 +62,27 @@ public sealed class WorkingTimeCalculatorTests
         act.Should().Throw<InvalidOperationException>();
     }
 
+    [Fact]
+    public void GetSegments_ListsTheWorkOfEveryDayTheJobSpans()
+    {
+        var fridayAfternoon = Monday.AddDays(4).AddHours(16);
+
+        var segments = WorkingTimeCalculator.GetSegments(fridayAfternoon, 120, Opens, Closes, IsWeekday);
+
+        segments.Should().Equal(
+            new WorkSegment(fridayAfternoon, Monday.AddDays(4).AddHours(17)),
+            new WorkSegment(Monday.AddDays(7).AddHours(8), Monday.AddDays(7).AddHours(9)));
+    }
+
+    [Fact]
+    public void GetSegmentsWithin_SkipsNightsAndDaysOff_OfABookedWindow()
+    {
+        var segments = WorkingTimeCalculator.GetSegmentsWithin(
+            Monday.AddDays(4).AddHours(16), Monday.AddDays(7).AddHours(9), Opens, Closes, IsWeekday);
+
+        segments.Should().HaveCount(2);
+        segments.Select(s => s.StartUtc.DayOfWeek).Should().Equal(DayOfWeek.Friday, DayOfWeek.Monday);
+    }
+
     private static bool IsWeekday(DayOfWeek day) => day is not (DayOfWeek.Saturday or DayOfWeek.Sunday);
 }

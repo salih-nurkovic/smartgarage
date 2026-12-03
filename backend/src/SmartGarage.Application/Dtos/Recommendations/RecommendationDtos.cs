@@ -88,4 +88,10 @@ public sealed class RecommendationDoneRequest
 
     /// <summary>When it was done. Defaults to now.</summary>
     public DateTime? PerformedAtUtc { get; init; }
+
+    /// <summary>
+    /// The odometer reading when it was done. Required for an earlier day; for today it
+    /// defaults to the vehicle's current mileage.
+    /// </summary>
+    public int? PerformedAtMileageKm { get; init; }
 }

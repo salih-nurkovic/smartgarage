@@ -27,14 +27,15 @@ class PaymentsScreen extends ConsumerWidget {
           icon: Icons.receipt_long_outlined,
           message: 'Još nemate plaćanja. Servis se plaća nakon što je završen.',
         ),
-        itemBuilder: (context, payment, _) => _PaymentCard(payment: payment, money: money),
+        itemBuilder: (context, payment, _) => PaymentCard(payment: payment, money: money),
       ),
     );
   }
 }
 
-class _PaymentCard extends StatelessWidget {
-  const _PaymentCard({required this.payment, required this.money});
+/// One payment with its refunds; opens the appointment it paid for.
+class PaymentCard extends StatelessWidget {
+  const PaymentCard({required this.payment, required this.money, super.key});
 
   final Payment payment;
   final MoneyFormat money;

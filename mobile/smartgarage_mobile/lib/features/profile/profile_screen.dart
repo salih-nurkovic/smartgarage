@@ -110,6 +110,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 children: [
                   _tile(Icons.edit_outlined, 'Uredi profil', () => context.push('/profile/edit')),
                   _tile(Icons.lock_reset, 'Promijeni lozinku', () => context.push('/profile/password')),
+                  _tile(Icons.history, 'Historija rezervacija', () => context.go('/history')),
                   _tile(Icons.directions_car_outlined, 'Moja vozila', () => context.push('/vehicles')),
                   _tile(Icons.trending_up, 'Preporuke', () => context.push('/recommendations')),
                   _tile(Icons.receipt_long_outlined, 'Moja plaćanja', () => context.push('/payments')),

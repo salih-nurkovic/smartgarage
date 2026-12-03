@@ -74,6 +74,12 @@ public sealed class StripeGateway : IStripeGateway
         return new StripeRefundResult(refund.Id, refund.Status);
     }
 
+    public async Task<StripeRefundResult> GetRefundAsync(string refundId, CancellationToken ct)
+    {
+        var refund = await CallAsync(() => new RefundService(_client).GetAsync(refundId, cancellationToken: ct));
+        return new StripeRefundResult(refund.Id, refund.Status);
+    }
+
     public StripeWebhookEvent ParseWebhook(string payload, string signatureHeader)
     {
         // Throws StripeException when the signature, the secret or the timestamp is wrong.

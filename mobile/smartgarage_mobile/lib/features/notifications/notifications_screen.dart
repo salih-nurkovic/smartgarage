@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -12,8 +14,30 @@ import '../../core/widgets/paged_list.dart';
 import '../../data/models/notification.dart';
 
 /// The inbox. New notifications arrive live; read state and deletions go to the server.
-class NotificationsScreen extends ConsumerWidget {
+class NotificationsScreen extends ConsumerStatefulWidget {
   const NotificationsScreen({super.key});
+
+  @override
+  ConsumerState<NotificationsScreen> createState() => _NotificationsScreenState();
+}
+
+class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
+  final _search = TextEditingController();
+  Timer? _debounce;
+  var _term = '';
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _search.dispose();
+    super.dispose();
+  }
+
+  // Waits for a pause in typing, so the server is asked once per term.
+  void _onSearchChanged(String value) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 400), () => setState(() => _term = value.trim()));
+  }
 
   Future<void> _act(BuildContext context, WidgetRef ref, Future<void> Function() action, [String? done]) async {
     try {
@@ -53,7 +77,7 @@ class NotificationsScreen extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final repository = ref.watch(notificationRepositoryProvider);
     final unread = ref.watch(unreadCountProvider).value ?? 0;
 
@@ -70,24 +94,42 @@ class NotificationsScreen extends ConsumerWidget {
         ),
       ),
       body: PagedList<AppNotification>(
-        reloadKey: ref.watch(notificationsVersionProvider),
+        reloadKey: (ref.watch(notificationsVersionProvider), _term),
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-        fetch: (page) => repository.list(page: page),
+        fetch: (page) => repository.list(page: page, search: _term),
         header: Padding(
           padding: const EdgeInsets.only(bottom: 12),
-          child: Align(
-            alignment: Alignment.centerRight,
-            child: OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(minimumSize: const Size(0, 40)),
-              onPressed: unread == 0
-                  ? null
-                  : () => _act(context, ref, repository.markAllRead, 'Sve obavijesti su označene kao pročitane.'),
-              icon: const Icon(Icons.done_all, size: 18),
-              label: const Text('Označi sve pročitano'),
-            ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: _search,
+                onChanged: _onSearchChanged,
+                textInputAction: TextInputAction.search,
+                decoration: const InputDecoration(
+                  hintText: 'Pretraži naslov i tekst obavijesti',
+                  prefixIcon: Icon(Icons.search),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Align(
+                alignment: Alignment.centerRight,
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(minimumSize: const Size(0, 40)),
+                  onPressed: unread == 0
+                      ? null
+                      : () => _act(context, ref, repository.markAllRead, 'Sve obavijesti su označene kao pročitane.'),
+                  icon: const Icon(Icons.done_all, size: 18),
+                  label: const Text('Označi sve pročitano'),
+                ),
+              ),
+            ],
           ),
         ),
-        empty: const EmptyView(icon: Icons.notifications_none, message: 'Nemate obavijesti.'),
+        empty: EmptyView(
+          icon: _term.isEmpty ? Icons.notifications_none : Icons.search_off,
+          message: _term.isEmpty ? 'Nemate obavijesti.' : 'Nijedna obavijest ne sadrži „$_term".',
+        ),
         itemBuilder: (context, notification, _) => _NotificationCard(
           notification: notification,
           onOpen: () => _open(context, ref, notification),

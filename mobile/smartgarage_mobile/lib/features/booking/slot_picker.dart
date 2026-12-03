@@ -7,13 +7,14 @@ import '../../core/theme.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/appointment.dart';
 
-/// Keyed by "yyyy-mm-dd|serviceIds" so equal requests share one result.
+/// Keyed by "yyyy-mm-dd|serviceIds|appointmentId" so equal requests share one result.
 final _slotsProvider = FutureProvider.autoDispose.family<List<Slot>, String>((ref, key) {
   ref.watch(appointmentsVersionProvider);
-  final [day, services] = key.split('|');
+  final [day, services, appointmentId] = key.split('|');
   return ref.watch(appointmentRepositoryProvider).slots(
         DateTime.parse(day),
-        [for (final id in services.split(',')) int.parse(id)],
+        [for (final id in services.split(',')) if (id.isNotEmpty) int.parse(id)],
+        appointmentId: int.tryParse(appointmentId),
       );
 });
 
@@ -32,10 +33,14 @@ class SlotPicker extends ConsumerWidget {
     required this.selected,
     required this.onDateChanged,
     required this.onSlotChanged,
+    this.appointmentId,
     super.key,
   });
 
   final List<int> serviceIds;
+
+  /// Set when an existing appointment is being moved.
+  final int? appointmentId;
   final DateTime? date;
   final DateTime? selected;
   final ValueChanged<DateTime> onDateChanged;
@@ -83,7 +88,7 @@ class SlotPicker extends ConsumerWidget {
           const Text('Prvo izaberite datum.', style: TextStyle(color: AppColors.textSecondary))
         else
           _SlotGrid(
-            slotsKey: '${day.toIso8601String().substring(0, 10)}|${serviceIds.join(',')}',
+            slotsKey: '${day.toIso8601String().substring(0, 10)}|${serviceIds.join(',')}|${appointmentId ?? ''}',
             selected: selected,
             onSelected: onSlotChanged,
           ),

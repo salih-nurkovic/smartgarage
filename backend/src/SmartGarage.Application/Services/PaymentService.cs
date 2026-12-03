@@ -217,6 +217,12 @@ public sealed class PaymentService : IPaymentService
             query = query.Where(p => p.CreatedAtUtc <= to);
         }
 
+        // A customer's scope already holds only their payments, so this cannot reach anyone else's.
+        if (search.VehicleId is { } vehicleId)
+        {
+            query = query.Where(p => p.Appointment.VehicleId == vehicleId);
+        }
+
         if (!string.IsNullOrWhiteSpace(search.Search))
         {
             var term = search.Search.Trim();
@@ -314,40 +320,21 @@ public sealed class PaymentService : IPaymentService
             $"refund-{payment.Id}-{payment.Refunds.Count + 1}",
             ct);
 
-        var now = _clock.UtcNow;
-        var status = ToRefundStatus(refund.Status);
-
-        payment.Refunds.Add(new Refund
+        var created = new Refund
         {
             Amount = amount,
             Reason = request.Reason.Trim(),
-            Status = status,
+            Status = RefundStatus.Pending,
             StripeRefundId = refund.Id,
             RequestedByUserId = userId,
-            RequestedAtUtc = now,
-            CompletedAtUtc = status == RefundStatus.Succeeded ? now : null,
-        });
+            RequestedAtUtc = _clock.UtcNow,
+        };
 
-        payment.Appointment.PaymentStatus = amount == refundable
-            ? AppointmentPaymentStatus.Refunded
-            : AppointmentPaymentStatus.PartiallyRefunded;
+        payment.Refunds.Add(created);
 
-        await _db.SaveChangesAsync(ct);
-
-        await _events.PublishAsync(
-            new RefundIssuedEvent
-            {
-                PaymentId = payment.Id,
-                PaymentNumber = payment.PaymentNumber,
-                AppointmentId = payment.AppointmentId,
-                PayerId = payment.PayerId,
-                Amount = amount,
-                Currency = payment.Currency,
-                Reason = request.Reason.Trim(),
-                CorrelationId = _currentUser.CorrelationId,
-            },
-            MessageRouting.RoutingKeys.RefundIssued,
-            ct);
+        // Card refunds are usually confirmed at once; when Stripe answers "pending" the refund
+        // waits for the webhook or the reconciliation job instead of being reported as done.
+        await ApplyRefundStatusAsync(payment, created, refund.Status, isNew: true, ct);
 
         return await GetByIdAsync(id, ct);
     }
@@ -406,16 +393,21 @@ public sealed class PaymentService : IPaymentService
             }
             else if (stripeEvent.RefundId is not null)
             {
-                var refund = await _db.Set<Refund>().SingleOrDefaultAsync(r => r.StripeRefundId == stripeEvent.RefundId, ct);
+                // The same tracked payment, now with what a refund decision needs.
+                payment = await _db.Set<Payment>()
+                    .Include(p => p.Appointment)
+                    .Include(p => p.Refunds)
+                    .SingleAsync(p => p.Id == payment.Id, ct);
+
+                var refund = payment.Refunds.SingleOrDefault(r => r.StripeRefundId == stripeEvent.RefundId);
 
                 if (refund is not null && stripeEvent.RefundStatus is not null)
                 {
-                    refund.Status = ToRefundStatus(stripeEvent.RefundStatus);
-                    refund.CompletedAtUtc ??= refund.Status == RefundStatus.Succeeded ? _clock.UtcNow : null;
+                    await ApplyRefundStatusAsync(payment, refund, stripeEvent.RefundStatus, isNew: false, ct);
                 }
 
                 paymentEvent.PaymentId = payment.Id;
-                paymentEvent.ProcessingResult = "Refund updated.";
+                paymentEvent.ProcessingResult = $"Refund is {refund?.Status.ToString() ?? "unknown"}.";
             }
             else
             {
@@ -461,7 +453,87 @@ public sealed class PaymentService : IPaymentService
             await ApplyAsync(payment, intent, ct);
         }
 
-        return stale.Count;
+        // Refunds Stripe has not settled yet are asked about too, for the case where its
+        // webhook never reaches the server.
+        var waiting = await _db.Set<Payment>()
+            .Include(p => p.Appointment)
+            .Include(p => p.Refunds)
+            .Where(p => p.Refunds.Any(r => r.Status == RefundStatus.Pending))
+            .OrderBy(p => p.Id)
+            .Take(ReconcileBatchSize)
+            .ToListAsync(ct);
+
+        foreach (var payment in waiting)
+        {
+            foreach (var refund in payment.Refunds.Where(r => r.Status == RefundStatus.Pending).ToList())
+            {
+                var current = await _stripe.GetRefundAsync(refund.StripeRefundId, ct);
+                await ApplyRefundStatusAsync(payment, refund, current.Status, isNew: false, ct);
+            }
+        }
+
+        return stale.Count + waiting.Count;
+    }
+
+    /// <summary>
+    /// Records what Stripe says about a refund. The appointment counts as refunded, and the
+    /// customer is told the money is back, only once Stripe confirms it; a refund that is
+    /// still pending or was refused changes neither.
+    /// </summary>
+    private async Task ApplyRefundStatusAsync(
+        Payment payment,
+        Refund refund,
+        string stripeStatus,
+        bool isNew,
+        CancellationToken ct)
+    {
+        var target = ToRefundStatus(stripeStatus);
+
+        // A confirmed refund is final, and a repeated event changes nothing. A new refund is
+        // always saved, whatever Stripe answered.
+        if (!isNew && (refund.Status == RefundStatus.Succeeded || target == refund.Status))
+        {
+            return;
+        }
+
+        refund.Status = target;
+
+        if (target == RefundStatus.Succeeded)
+        {
+            refund.CompletedAtUtc = _clock.UtcNow;
+        }
+
+        var confirmed = payment.Refunds.Where(r => r.Status == RefundStatus.Succeeded).Sum(r => r.Amount);
+
+        payment.Appointment.PaymentStatus = confirmed == 0
+            ? AppointmentPaymentStatus.Paid
+            : confirmed >= payment.AmountChargedStripe
+                ? AppointmentPaymentStatus.Refunded
+                : AppointmentPaymentStatus.PartiallyRefunded;
+
+        await _db.SaveChangesAsync(ct);
+
+        _logger.LogInformation(
+            "Refund {RefundId} of payment {PaymentNumber} is {Status} according to Stripe.",
+            refund.StripeRefundId, payment.PaymentNumber, target);
+
+        if (target == RefundStatus.Succeeded)
+        {
+            await _events.PublishAsync(
+                new RefundIssuedEvent
+                {
+                    PaymentId = payment.Id,
+                    PaymentNumber = payment.PaymentNumber,
+                    AppointmentId = payment.AppointmentId,
+                    PayerId = payment.PayerId,
+                    Amount = refund.Amount,
+                    Currency = payment.Currency,
+                    Reason = refund.Reason,
+                    CorrelationId = _currentUser.CorrelationId,
+                },
+                MessageRouting.RoutingKeys.RefundIssued,
+                ct);
+        }
     }
 
     /// <summary>
@@ -574,7 +646,10 @@ public sealed class PaymentService : IPaymentService
             FailureReason = p.FailureReason,
             AmountCharged = p.AmountChargedStripe,
             RefundedAmount = p.Refunds
-                .Where(r => r.Status == RefundStatus.Pending || r.Status == RefundStatus.Succeeded)
+                .Where(r => r.Status == RefundStatus.Succeeded)
+                .Sum(r => (decimal?)r.Amount) ?? 0,
+            PendingRefundAmount = p.Refunds
+                .Where(r => r.Status == RefundStatus.Pending)
                 .Sum(r => (decimal?)r.Amount) ?? 0,
             Refunds = p.Refunds
                 .OrderBy(r => r.RequestedAtUtc)

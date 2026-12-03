@@ -16,6 +16,7 @@ import '../../core/widgets/paged_view.dart';
 import '../../data/models/admin.dart';
 import '../../data/models/user.dart';
 import '../appointments/appointment_dialogs.dart';
+import 'user_overview_dialog.dart';
 
 class UsersScreen extends ConsumerStatefulWidget {
   const UsersScreen({super.key});
@@ -46,6 +47,14 @@ class _UsersScreenState extends ConsumerState<UsersScreen> {
     );
     if (saved ?? false) {
       setState(() => _version++);
+    }
+  }
+
+  // The row opens the account's overview; editing is one step further from there.
+  Future<void> _overview(ManagedUser user) async {
+    final edit = await showDialog<bool>(context: context, builder: (_) => UserOverviewDialog(user: user));
+    if ((edit ?? false) && mounted) {
+      await _edit(user);
     }
   }
 
@@ -170,7 +179,7 @@ class _UsersScreenState extends ConsumerState<UsersScreen> {
               emptyMessage: 'Nema korisnika koji odgovaraju filterima.',
               builder: (context, items, _) => SimpleTable<ManagedUser>(
                 items: items,
-                onTap: _edit,
+                onTap: _overview,
                 columns: [
                   TableColumn(
                     'Ime i prezime',

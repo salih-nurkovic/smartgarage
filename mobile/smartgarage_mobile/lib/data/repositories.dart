@@ -147,23 +147,31 @@ class AppointmentRepository {
 
   final ApiClient _api;
 
-  Future<Paged<AppointmentListItem>> list({AppointmentStatus? status, int page = 1, int pageSize = AppConfig.pageSize}) =>
+  Future<Paged<AppointmentListItem>> list({
+    AppointmentStatus? status,
+    int? vehicleId,
+    int page = 1,
+    int pageSize = AppConfig.pageSize,
+  }) =>
       _api.get(
         '/api/appointments',
         (json) => Paged.fromJson(json, AppointmentListItem.fromJson),
-        query: {'status': status?.apiName, 'page': page, 'pageSize': pageSize},
+        query: {'status': status?.apiName, 'vehicleId': vehicleId, 'page': page, 'pageSize': pageSize},
       );
 
   Future<AppointmentSummary> summary() => _api.get('/api/appointments/summary', AppointmentSummary.fromJson);
 
   Future<AppointmentDetail> detail(int id) => _api.get('/api/appointments/$id', AppointmentDetail.fromJson);
 
-  Future<List<Slot>> slots(DateTime day, List<int> serviceIds) => _api.get(
+  /// With [appointmentId] the slots are for moving that appointment: the server takes its
+  /// length from it, does not count it against itself and requires its mechanic on shift.
+  Future<List<Slot>> slots(DateTime day, List<int> serviceIds, {int? appointmentId}) => _api.get(
         '/api/availability/slots',
         (json) => toList(json, Slot.fromJson),
         query: {
           'date': '${day.year}-${_two(day.month)}-${_two(day.day)}',
           'serviceIds': serviceIds,
+          'appointmentId': ?appointmentId,
         },
       );
 
@@ -204,10 +212,11 @@ class PaymentRepository {
   /// Asks the server for the payment; it checks the status with Stripe before answering.
   Future<Payment> get(int id) => _api.get('/api/payments/$id', Payment.fromJson);
 
-  Future<Paged<Payment>> mine({int page = 1}) => _api.get(
+  /// With [vehicleId], only the payments for that vehicle's appointments.
+  Future<Paged<Payment>> mine({int page = 1, int? vehicleId}) => _api.get(
         '/api/payments',
         (json) => Paged.fromJson(json, Payment.fromJson),
-        query: {'page': page, 'pageSize': AppConfig.pageSize},
+        query: {'page': page, 'pageSize': AppConfig.pageSize, 'vehicleId': vehicleId},
       );
 }
 
@@ -244,10 +253,15 @@ class NotificationRepository {
 
   final ApiClient _api;
 
-  Future<Paged<AppNotification>> list({int page = 1}) => _api.get(
+  /// [search] is matched against the title and the text of each notification.
+  Future<Paged<AppNotification>> list({int page = 1, String? search}) => _api.get(
         '/api/notifications',
         (json) => Paged.fromJson(json, AppNotification.fromJson),
-        query: {'page': page, 'pageSize': AppConfig.pageSize},
+        query: {
+          'page': page,
+          'pageSize': AppConfig.pageSize,
+          if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+        },
       );
 
   Future<int> unreadCount() => _api.get('/api/notifications/unread-count', (json) => (json as Json)['count'] as int);
@@ -270,6 +284,14 @@ class RecommendationRepository {
   Future<void> clicked(int serviceId, int vehicleId) =>
       _api.post('/api/recommendations/$serviceId/clicked', (_) {}, body: {'vehicleId': vehicleId});
 
-  Future<void> markDone(int serviceId, int vehicleId) =>
-      _api.post('/api/recommendations/$serviceId/done', (_) {}, body: {'vehicleId': vehicleId});
+  /// [performedAtUtc] null means today. The mileage is the reading on that day.
+  Future<void> markDone(int serviceId, int vehicleId, {DateTime? performedAtUtc, required int mileageKm}) => _api.post(
+        '/api/recommendations/$serviceId/done',
+        (_) {},
+        body: {
+          'vehicleId': vehicleId,
+          'performedAtUtc': ?performedAtUtc?.toIso8601String(),
+          'performedAtMileageKm': mileageKm,
+        },
+      );
 }

@@ -96,6 +96,9 @@ public sealed class AppointmentDetailResponse : AppointmentListItemResponse
     /// <summary>Why cancelling or rescheduling is not offered, or null when it is.</summary>
     public string? ChangeBlockedReason { get; set; }
 
+    /// <summary>Why starting the work is not offered yet although the status would allow it.</summary>
+    public string? StartBlockedReason { get; set; }
+
     public bool CanBePaid { get; set; }
 
     /// <summary>Why the pay button is disabled, or null when payment is possible.</summary>
@@ -209,4 +212,10 @@ public sealed class SlotSearchRequest
 #pragma warning disable CA1002
     public List<int> ServiceIds { get; init; } = [];
 #pragma warning restore CA1002
+
+    /// <summary>
+    /// Set when the slots are for moving an existing appointment: it does not count against
+    /// itself, its own services decide the length, and its mechanic must be on shift.
+    /// </summary>
+    public int? AppointmentId { get; init; }
 }

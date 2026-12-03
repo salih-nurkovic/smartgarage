@@ -1,4 +1,5 @@
 import '../../core/formatting.dart';
+import 'activity.dart';
 import 'appointment.dart';
 import 'common.dart';
 
@@ -76,10 +77,14 @@ class Refund {
   final String status;
   final DateTime requestedAtUtc;
 
+  bool get isConfirmed => status == 'Succeeded';
+
+  bool get isPending => status == 'Pending';
+
   String get statusLabel => switch (status) {
     'Succeeded' => 'izvršen',
-    'Pending' => 'u obradi',
-    'Failed' => 'neuspješan',
+    'Pending' => 'čeka potvrdu Stripea',
+    'Failed' => 'Stripe ga je odbio',
     _ => 'otkazan',
   };
 }
@@ -99,6 +104,7 @@ class Payment {
     required this.failureReason,
     required this.amountCharged,
     required this.refundedAmount,
+    required this.pendingRefundAmount,
     required this.refundableAmount,
     required this.refunds,
   });
@@ -119,6 +125,7 @@ class Payment {
       failureReason: map['failureReason'] as String?,
       amountCharged: toDouble(map['amountCharged']),
       refundedAmount: toDouble(map['refundedAmount']),
+      pendingRefundAmount: toDouble(map['pendingRefundAmount']),
       refundableAmount: toDouble(map['refundableAmount']),
       refunds: toList(map['refunds'], Refund.fromJson),
     );
@@ -136,7 +143,11 @@ class Payment {
   final DateTime? paidAtUtc;
   final String? failureReason;
   final double amountCharged;
+  /// Confirmed by Stripe; only this counts as money returned.
   final double refundedAmount;
+
+  /// Asked for but not yet confirmed by Stripe.
+  final double pendingRefundAmount;
   final double refundableAmount;
   final List<Refund> refunds;
 }
@@ -281,6 +292,7 @@ class Dashboard {
     required this.monthRevenue,
     required this.revenueByMonth,
     required this.serviceDistribution,
+    required this.recentActivity,
   });
 
   factory Dashboard.fromJson(dynamic json) {
@@ -294,6 +306,7 @@ class Dashboard {
       monthRevenue: revenue == null ? null : Kpi.fromJson(revenue),
       revenueByMonth: byMonth == null ? null : toList(byMonth, MonthlyRevenue.fromJson),
       serviceDistribution: toList(map['serviceDistribution'], ServiceShare.fromJson),
+      recentActivity: toList(map['recentActivity'], ActivityItem.fromJson),
     );
   }
 
@@ -305,4 +318,7 @@ class Dashboard {
   final Kpi? monthRevenue;
   final List<MonthlyRevenue>? revenueByMonth;
   final List<ServiceShare> serviceDistribution;
+
+  /// What users did most recently; payments are left out for employees.
+  final List<ActivityItem> recentActivity;
 }

@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SmartGarage.Application.Common;
+using SmartGarage.Application.Dtos.Activity;
 using SmartGarage.Application.Dtos.Employees;
 using SmartGarage.Application.Services;
 using SmartGarage.Domain.Constants;
@@ -17,10 +18,12 @@ namespace SmartGarage.API.Controllers;
 public sealed class EmployeesController : ControllerBase
 {
     private readonly IEmployeeService _employees;
+    private readonly IActivityService _activity;
 
-    public EmployeesController(IEmployeeService employees)
+    public EmployeesController(IEmployeeService employees, IActivityService activity)
     {
         _employees = employees;
+        _activity = activity;
     }
 
     [HttpGet]
@@ -32,6 +35,12 @@ public sealed class EmployeesController : ControllerBase
     [HttpGet("{id:int}")]
     public async Task<ActionResult<EmployeeResponse>> GetById(int id, CancellationToken ct) =>
         Ok(await _employees.GetByIdAsync(id, ct));
+
+    /// <summary>The mechanic's assigned work and the status changes they made.</summary>
+    [HttpGet("{id:int}/overview")]
+    [Authorize(Policy = Policies.AdminOnly)]
+    public async Task<ActionResult<EmployeeOverviewResponse>> GetOverview(int id, CancellationToken ct) =>
+        Ok(await _activity.GetEmployeeOverviewAsync(id, ct));
 
     [HttpPost]
     [Authorize(Policy = Policies.AdminOnly)]

@@ -109,9 +109,21 @@ class _VehicleFormScreenState extends ConsumerState<VehicleFormScreen> with Serv
   }
 
   Widget _form(Lookup lookup) {
+    final vehicle = widget.vehicle;
     final brand = lookup.brands.where((b) => b.id == _brandId).firstOrNull;
     final maxYear = DateTime.now().year + 1;
-    final hasAppointments = (widget.vehicle?.appointmentCount ?? 0) > 0;
+    final hasAppointments = (vehicle?.appointmentCount ?? 0) > 0;
+
+    // The lookup lists active values only. A value this vehicle already has stays shown even
+    // after it is withdrawn, so the record still reads as it was saved.
+    List<NamedItem> withSaved(List<NamedItem> items, int? savedId, String? savedName) =>
+        savedId == null || savedName == null || items.any((i) => i.id == savedId)
+            ? items
+            : [NamedItem(savedId, savedName), ...items];
+
+    final models = _brandId == vehicle?.brandId
+        ? withSaved(brand?.models ?? const [], vehicle?.modelId, vehicle?.modelName)
+        : brand?.models ?? const <NamedItem>[];
 
     return Form(
       key: formKey,
@@ -123,7 +135,12 @@ class _VehicleFormScreenState extends ConsumerState<VehicleFormScreen> with Serv
             label: 'Marka',
             icon: Icons.directions_car_outlined,
             value: _brandId,
-            items: [for (final b in lookup.brands) NamedItem(b.id, b.name)],
+            items: withSaved(
+              [for (final b in lookup.brands) NamedItem(b.id, b.name)],
+              vehicle?.brandId,
+              vehicle?.brandName,
+            ),
+            locked: hasAppointments,
             onChanged: (id) => setState(() {
               _brandId = id;
               _modelId = null;
@@ -134,8 +151,9 @@ class _VehicleFormScreenState extends ConsumerState<VehicleFormScreen> with Serv
             label: 'Model',
             icon: Icons.car_repair_outlined,
             value: _modelId,
-            items: brand?.models ?? const [],
-            hint: brand == null ? 'Prvo izaberite marku' : null,
+            items: models,
+            locked: hasAppointments,
+            hint: _brandId == null ? 'Prvo izaberite marku' : null,
             onChanged: (id) => setState(() => _modelId = id),
           ),
           _dropdown(
@@ -143,7 +161,8 @@ class _VehicleFormScreenState extends ConsumerState<VehicleFormScreen> with Serv
             label: 'Tip motora',
             icon: Icons.local_gas_station_outlined,
             value: _engineTypeId,
-            items: lookup.engineTypes,
+            items: withSaved(lookup.engineTypes, vehicle?.engineTypeId, vehicle?.engineTypeName),
+            locked: hasAppointments,
             onChanged: (id) => setState(() => _engineTypeId = id),
           ),
           _dropdown(
@@ -152,6 +171,7 @@ class _VehicleFormScreenState extends ConsumerState<VehicleFormScreen> with Serv
             icon: Icons.event_outlined,
             value: _year,
             items: [for (var y = maxYear; y >= Validators.vehicleYearMin; y--) NamedItem(y, '$y.')],
+            locked: hasAppointments,
             onChanged: (year) => setState(() => _year = year),
           ),
           _text(
@@ -170,7 +190,16 @@ class _VehicleFormScreenState extends ConsumerState<VehicleFormScreen> with Serv
             helper: '17 znakova, nalazi se u saobraćajnoj dozvoli',
             validator: Validators.vin,
             maxLength: Validators.vinLength,
+            enabled: !hasAppointments,
           ),
+          if (hasAppointments)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 16),
+              child: BlockedReason(
+                'Marka, model, motor, godište i VIN se ne mogu mijenjati jer vozilo ima historiju servisa. '
+                'Ako je riječ o drugom vozilu, dodajte ga kao novo.',
+              ),
+            ),
           _text(
             controller: _mileage,
             field: 'currentMileageKm',
@@ -207,6 +236,7 @@ class _VehicleFormScreenState extends ConsumerState<VehicleFormScreen> with Serv
     required int? value,
     required List<NamedItem> items,
     required ValueChanged<int?> onChanged,
+    bool locked = false,
     String? hint,
   }) =>
       Padding(
@@ -218,7 +248,7 @@ class _VehicleFormScreenState extends ConsumerState<VehicleFormScreen> with Serv
           decoration: InputDecoration(labelText: label, prefixIcon: Icon(icon)),
           hint: hint == null ? null : Text(hint),
           items: [for (final item in items) DropdownMenuItem(value: item.id, child: Text(item.name))],
-          onChanged: items.isEmpty
+          onChanged: items.isEmpty || locked
               ? null
               : (id) {
                   clearServerError(field);
@@ -238,11 +268,13 @@ class _VehicleFormScreenState extends ConsumerState<VehicleFormScreen> with Serv
     String? helper,
     TextInputType? keyboard,
     int? maxLength,
+    bool enabled = true,
   }) =>
       Padding(
         padding: const EdgeInsets.only(bottom: 16),
         child: TextFormField(
           controller: controller,
+          enabled: enabled,
           keyboardType: keyboard,
           maxLength: maxLength,
           textCapitalization: TextCapitalization.characters,

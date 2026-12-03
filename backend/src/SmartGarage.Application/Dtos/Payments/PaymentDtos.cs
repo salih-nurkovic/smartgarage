@@ -68,9 +68,15 @@ public sealed class PaymentResponse
     /// <summary>What Stripe actually took. Refunds are limited by this, not by the price.</summary>
     public decimal AmountCharged { get; init; }
 
+    /// <summary>What Stripe has confirmed as returned to the customer.</summary>
     public decimal RefundedAmount { get; init; }
 
-    public decimal RefundableAmount => Status == PaymentStatus.Succeeded ? AmountCharged - RefundedAmount : 0;
+    /// <summary>Asked of Stripe but not confirmed yet; not counted as returned.</summary>
+    public decimal PendingRefundAmount { get; init; }
+
+    // A refund still being processed is held back, so the same money cannot be asked for twice.
+    public decimal RefundableAmount =>
+        Status == PaymentStatus.Succeeded ? AmountCharged - RefundedAmount - PendingRefundAmount : 0;
 
     public IReadOnlyList<RefundResponse> Refunds { get; init; } = [];
 }
@@ -90,6 +96,9 @@ public sealed class PaymentSearchRequest : BaseSearchRequest
     public DateTime? From { get; init; }
 
     public DateTime? To { get; init; }
+
+    /// <summary>Only the payments for appointments of this vehicle, for its service history.</summary>
+    public int? VehicleId { get; init; }
 }
 
 /// <summary>The four figures at the top of the payments screen.</summary>

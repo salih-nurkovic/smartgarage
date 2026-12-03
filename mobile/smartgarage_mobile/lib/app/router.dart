@@ -25,6 +25,7 @@ import '../features/reviews/review_form_screen.dart';
 import '../features/reviews/reviews_screen.dart';
 import '../features/shell/app_shell.dart';
 import '../features/vehicles/vehicle_form_screen.dart';
+import '../features/vehicles/vehicle_history_screen.dart';
 import '../features/vehicles/vehicles_screen.dart';
 import 'splash_screen.dart';
 
@@ -104,6 +105,10 @@ final routerProvider = Provider<GoRouter>((ref) {
         routes: [
           GoRoute(path: 'new', builder: (_, _) => const VehicleFormScreen()),
           GoRoute(path: ':id/edit', builder: (_, state) => VehicleFormScreen(vehicle: state.extra as Vehicle?)),
+          GoRoute(
+            path: ':id/history',
+            builder: (_, state) => VehicleHistoryScreen(vehicleId: int.parse(state.pathParameters['id']!)),
+          ),
         ],
       ),
       GoRoute(

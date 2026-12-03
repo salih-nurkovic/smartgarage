@@ -12,6 +12,7 @@ import '../../core/widgets/dialogs.dart';
 import '../../core/widgets/paged_view.dart';
 import '../../data/models/employee.dart';
 import 'employee_dialogs.dart';
+import 'employee_overview_dialog.dart';
 
 class EmployeesScreen extends ConsumerStatefulWidget {
   const EmployeesScreen({super.key});
@@ -170,6 +171,10 @@ class _EmployeesScreenState extends ConsumerState<EmployeesScreen> {
                           width: width,
                           child: _EmployeeCard(
                             employee: employee,
+                            onOverview: () => showDialog<void>(
+                              context: context,
+                              builder: (_) => EmployeeOverviewDialog(employee: employee),
+                            ),
                             onEdit: () => _open(EmployeeFormDialog(employee: employee)),
                             onSchedule: () => _open(ScheduleDialog(employee: employee)),
                             onRemove: () => _remove(employee),
@@ -191,6 +196,7 @@ class _EmployeesScreenState extends ConsumerState<EmployeesScreen> {
 class _EmployeeCard extends StatelessWidget {
   const _EmployeeCard({
     required this.employee,
+    required this.onOverview,
     required this.onEdit,
     required this.onSchedule,
     required this.onRemove,
@@ -198,6 +204,7 @@ class _EmployeeCard extends StatelessWidget {
   });
 
   final Employee employee;
+  final VoidCallback onOverview;
   final VoidCallback onEdit;
   final VoidCallback onSchedule;
   final VoidCallback onRemove;
@@ -274,6 +281,12 @@ class _EmployeeCard extends StatelessWidget {
                     icon: const Icon(Icons.edit_outlined, size: 18),
                     label: const Text('Uredi'),
                   ),
+                ),
+                const SizedBox(width: 8),
+                IconButton.outlined(
+                  tooltip: 'Pregled rada i aktivnosti',
+                  onPressed: onOverview,
+                  icon: const Icon(Icons.insights_outlined),
                 ),
                 const SizedBox(width: 8),
                 IconButton.outlined(tooltip: 'Radno vrijeme', onPressed: onSchedule, icon: const Icon(Icons.schedule)),

@@ -70,6 +70,7 @@ void main() {
     ('/appointments/1/reschedule', 'Izaberite datum'),
     ('/vehicles', 'Sljedeći servis: 2. nov 2026.'),
     ('/vehicles/new', 'Broj šasije (VIN)'),
+    ('/vehicles/1/history', 'rezervacija:'),
     ('/recommendations?vehicleId=1', 'Content-Based'),
     ('/notifications', 'Rezervacija potvrđena'),
     ('/profile', 'Amar Begić'),

@@ -2,6 +2,7 @@ using System.Net;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using SmartGarage.Application.Common;
+using SmartGarage.Application.Dtos.Reference;
 using SmartGarage.Application.Dtos.Users;
 using SmartGarage.Application.Dtos.Vehicles;
 using SmartGarage.Application.Services;
@@ -223,6 +224,123 @@ public sealed class VehicleTests
 
         (await _client.PostFileAsync("/api/profile/image", [], "prazna.jpg", "image/jpeg", owner.AccessToken))
             .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task Vehicle_WithHistory_KeepsItsIdentity_AndDeactivatedValuesCannotBeChosenAnew()
+    {
+        var admin = (await _client.LoginAsync("admin")).AccessToken;
+        var (owner, _) = await _client.RegisterNewCustomerAsync();
+
+        var brandName = $"Zz{Guid.NewGuid():N}"[..12];
+        var brand = await (await _client.SendJsonAsync(
+                HttpMethod.Post, "/api/vehicle-brands", new VehicleBrandRequest { Name = brandName }, admin))
+            .ReadAsync<VehicleBrandResponse>();
+        var model = await (await _client.SendJsonAsync(
+                HttpMethod.Post,
+                "/api/vehicle-models",
+                new VehicleModelRequest { Name = "Testni", BrandId = brand.Id },
+                admin))
+            .ReadAsync<VehicleModelResponse>();
+
+        var body = await NewVehicleBodyAsync(owner.AccessToken);
+        var request = new VehicleRequest
+        {
+            BrandId = brand.Id,
+            ModelId = model.Id,
+            EngineTypeId = body.EngineTypeId,
+            ProductionYear = 2016,
+            RegistrationPlate = body.RegistrationPlate,
+            Vin = body.Vin,
+            CurrentMileageKm = 120_000,
+        };
+        var vehicle = await (await _client.SendJsonAsync(HttpMethod.Post, "/api/vehicles", request, owner.AccessToken))
+            .ReadAsync<VehicleResponse>();
+        var url = $"/api/vehicles/{vehicle.Id}";
+
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SmartGarageDbContext>();
+            var start = DateTime.UtcNow.AddDays(-30);
+
+            db.Appointments.Add(new Appointment
+            {
+                AppointmentNumber = $"APP-T-{Guid.NewGuid():N}"[..20],
+                CustomerId = owner.User.Id,
+                VehicleId = vehicle.Id,
+                ScheduledStartUtc = start,
+                ScheduledEndUtc = start.AddHours(1),
+                Status = AppointmentStatus.Completed,
+                PaymentStatus = AppointmentPaymentStatus.Unpaid,
+                CompletedAtUtc = start.AddHours(1),
+                TotalPrice = 50m,
+            });
+
+            await db.SaveChangesAsync();
+        }
+
+        // Another chassis and year under this record would make its history someone else's.
+        var otherCar = await _client.SendJsonAsync(
+            HttpMethod.Put,
+            url,
+            new VehicleRequest
+            {
+                BrandId = request.BrandId,
+                ModelId = request.ModelId,
+                EngineTypeId = request.EngineTypeId,
+                ProductionYear = 2021,
+                RegistrationPlate = request.RegistrationPlate,
+                Vin = NewVin(),
+                CurrentMileageKm = request.CurrentMileageKm,
+            },
+            owner.AccessToken);
+        otherCar.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await otherCar.ReadAsync<ApiErrorResponse>()).Errors!.Keys.Should().BeEquivalentTo("vin", "productionYear");
+
+        // The brand is withdrawn from the list; this car keeps it, a new one cannot pick it.
+        (await _client.SendJsonAsync(
+                HttpMethod.Put,
+                $"/api/vehicle-brands/{brand.Id}",
+                new VehicleBrandRequest { Name = brandName, IsActive = false },
+                admin))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var newPlate = NewPlate();
+        var plateOnly = await _client.SendJsonAsync(
+            HttpMethod.Put,
+            url,
+            new VehicleRequest
+            {
+                BrandId = request.BrandId,
+                ModelId = request.ModelId,
+                EngineTypeId = request.EngineTypeId,
+                ProductionYear = request.ProductionYear,
+                RegistrationPlate = newPlate,
+                Vin = request.Vin,
+                CurrentMileageKm = request.CurrentMileageKm + 500,
+            },
+            owner.AccessToken);
+        plateOnly.StatusCode.Should().Be(HttpStatusCode.OK);
+        var edited = await plateOnly.ReadAsync<VehicleResponse>();
+        edited.RegistrationPlate.Should().Be(newPlate);
+        edited.BrandName.Should().Be(brandName);
+
+        var withdrawn = await _client.SendJsonAsync(
+            HttpMethod.Post,
+            "/api/vehicles",
+            new VehicleRequest
+            {
+                BrandId = brand.Id,
+                ModelId = model.Id,
+                EngineTypeId = request.EngineTypeId,
+                ProductionYear = 2018,
+                RegistrationPlate = NewPlate(),
+                Vin = NewVin(),
+                CurrentMileageKm = 10_000,
+            },
+            owner.AccessToken);
+        withdrawn.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await withdrawn.ReadAsync<ApiErrorResponse>()).Errors.Should().ContainKey("brandId");
     }
 
     private async Task<VehicleRequest> NewVehicleBodyAsync(string accessToken)

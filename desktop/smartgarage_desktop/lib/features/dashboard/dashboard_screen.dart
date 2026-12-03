@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import '../../core/formatting.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
+import '../../core/widgets/activity_list.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/desktop.dart';
 import '../../core/widgets/status.dart';
@@ -69,6 +70,7 @@ class DashboardScreen extends ConsumerWidget {
                       icon: Icons.event_outlined,
                       color: AppColors.success,
                       changePercent: figures.activeAppointments.changePercent,
+                      changeMeaning: 'Otvorene rezervacije sada u odnosu na otvorene u isto vrijeme prošlog mjeseca',
                     ),
                   ),
                   const SizedBox(width: 16),
@@ -113,6 +115,11 @@ class DashboardScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 20),
               _Upcoming(items: upcoming),
+              const SizedBox(height: 20),
+              SectionCard(
+                title: 'Aktivnost korisnika',
+                child: ActivityList(items: figures.recentActivity),
+              ),
             ],
           );
         },

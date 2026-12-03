@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 
 import '../core/api/api_client.dart';
+import 'models/activity.dart';
 import 'models/admin.dart';
 import 'models/appointment.dart';
 import 'models/common.dart';
@@ -151,10 +152,16 @@ class AppointmentRepository {
   Future<AppointmentDetail> assign(int id, int employeeId) =>
       _api.post('/api/appointments/$id/assign', AppointmentDetail.fromJson, body: {'employeeId': employeeId});
 
-  Future<List<Slot>> slots(DateTime day, List<int> serviceIds) => _api.get(
+  /// With [appointmentId] the slots are for moving that appointment: the server takes its
+  /// length from it, does not count it against itself and requires its mechanic on shift.
+  Future<List<Slot>> slots(DateTime day, {List<int> serviceIds = const [], int? appointmentId}) => _api.get(
     '/api/availability/slots',
     (json) => toList(json, Slot.fromJson),
-    query: {'date': '${day.year}-${_two(day.month)}-${_two(day.day)}', 'serviceIds': serviceIds},
+    query: {
+      'date': '${day.year}-${_two(day.month)}-${_two(day.day)}',
+      'serviceIds': serviceIds,
+      'appointmentId': ?appointmentId,
+    },
   );
 
   static String _two(int value) => value.toString().padLeft(2, '0');
@@ -165,13 +172,22 @@ class ServiceRepository {
 
   final ApiClient _api;
 
-  Future<Paged<ServiceItem>> list({String search = '', int? categoryId, bool? isActive, int page = 1}) => _api.get(
+  Future<Paged<ServiceItem>> list({
+    String search = '',
+    int? categoryId,
+    bool? isActive,
+    double? minPrice,
+    double? maxPrice,
+    int page = 1,
+  }) => _api.get(
     '/api/services',
     (json) => Paged.fromJson(json, ServiceItem.fromJson),
     query: {
       'search': search.trim(),
       'categoryId': categoryId,
       'isActive': isActive,
+      'minPrice': minPrice,
+      'maxPrice': maxPrice,
       'page': page,
       'pageSize': pageSize,
     },
@@ -218,6 +234,9 @@ class EmployeeRepository {
   );
 
   Future<void> delete(int id) => _api.delete('/api/employees/$id');
+
+  /// Assigned work and recent actions; administrators only.
+  Future<EmployeeOverview> overview(int id) => _api.get('/api/employees/$id/overview', EmployeeOverview.fromJson);
 }
 
 class UserRepository {
@@ -242,6 +261,9 @@ class UserRepository {
     (json) => ManagedUser.fromJson(json as Json),
     body: {'isActive': isActive, 'reason': reason},
   );
+
+  /// Vehicles, appointments, payments and recent activity of one account.
+  Future<UserOverview> overview(int id) => _api.get('/api/users/$id/overview', UserOverview.fromJson);
 }
 
 class PaymentRepository {
@@ -309,10 +331,15 @@ class NotificationRepository {
 
   final ApiClient _api;
 
-  Future<Paged<AppNotification>> list({int page = 1}) => _api.get(
+  /// [search] is matched against the title and the text of each notification.
+  Future<Paged<AppNotification>> list({int page = 1, String? search}) => _api.get(
     '/api/notifications',
     (json) => Paged.fromJson(json, AppNotification.fromJson),
-    query: {'page': page, 'pageSize': pageSize},
+    query: {
+      'page': page,
+      'pageSize': pageSize,
+      if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+    },
   );
 
   Future<int> unreadCount() => _api.get('/api/notifications/unread-count', (json) => (json as Json)['count'] as int);

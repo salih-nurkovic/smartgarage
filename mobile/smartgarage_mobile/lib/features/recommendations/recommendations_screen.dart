@@ -10,6 +10,7 @@ import '../../core/widgets/common.dart';
 import '../../core/widgets/dialogs.dart';
 import '../../data/models/recommendation.dart';
 import '../../data/models/vehicle.dart';
+import 'mark_done_dialog.dart';
 
 // Fetched on demand only: every fetch is logged on the server as a set of recommendations
 // shown, so background refreshes would fill that log with sets nobody saw.
@@ -43,19 +44,26 @@ class _RecommendationsScreenState extends ConsumerState<RecommendationsScreen> {
   }
 
   Future<void> _markDone(RecommendationItem item, int vehicleId) async {
-    final confirmed = await confirm(
+    final vehicle = ref.read(vehiclesProvider).value?.where((v) => v.id == vehicleId).firstOrNull;
+    if (vehicle == null) {
+      return;
+    }
+    final record = await askDoneRecord(
       context,
-      title: 'Usluga je već obavljena?',
-      message: 'Označite da je "${item.serviceName}" već urađena na ovom vozilu, npr. u drugom servisu. '
-          'Preporuka za nju počinje se računati od danas i trenutne kilometraže.',
-      confirmLabel: 'Obavljeno',
+      serviceName: item.serviceName,
+      currentMileageKm: vehicle.currentMileageKm,
     );
-    if (!confirmed || !mounted) {
+    if (record == null || !mounted) {
       return;
     }
 
     try {
-      await ref.read(recommendationRepositoryProvider).markDone(item.serviceId, vehicleId);
+      await ref.read(recommendationRepositoryProvider).markDone(
+            item.serviceId,
+            vehicleId,
+            performedAtUtc: record.performedAtUtc,
+            mileageKm: record.mileageKm,
+          );
       ref.invalidate(_recommendationsProvider(vehicleId));
       ref.invalidate(vehiclesProvider);
       if (mounted) {

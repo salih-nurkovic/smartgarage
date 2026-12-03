@@ -358,6 +358,9 @@ namespace SmartGarage.Infrastructure.Migrations
                         .HasColumnType("int")
                         .HasDefaultValue(1);
 
+                    b.Property<DateTime?>("ReminderSentForStartUtc")
+                        .HasColumnType("datetime2");
+
                     b.Property<DateTime>("ScheduledEndUtc")
                         .HasColumnType("datetime2");
 

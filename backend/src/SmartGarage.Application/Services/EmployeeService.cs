@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -41,9 +42,14 @@ public sealed class EmployeeService : IEmployeeService
 {
     private static readonly DayOfWeek[] Weekend = [DayOfWeek.Saturday, DayOfWeek.Sunday];
 
+    // Enough for the administrator to act on; the rest are summarised by their count.
+    private const int AffectedListedMax = 10;
+
     private readonly UserManager<ApplicationUser> _userManager;
     private readonly IAppDbContext _db;
     private readonly ISessionService _sessions;
+    private readonly ISlotPlanner _planner;
+    private readonly IDateTimeProvider _clock;
     private readonly BusinessHoursOptions _hours;
     private readonly ILogger<EmployeeService> _logger;
 
@@ -51,12 +57,16 @@ public sealed class EmployeeService : IEmployeeService
         UserManager<ApplicationUser> userManager,
         IAppDbContext db,
         ISessionService sessions,
+        ISlotPlanner planner,
+        IDateTimeProvider clock,
         IOptions<BusinessHoursOptions> hours,
         ILogger<EmployeeService> logger)
     {
         _userManager = userManager;
         _db = db;
         _sessions = sessions;
+        _planner = planner;
+        _clock = clock;
         _hours = hours.Value;
         _logger = logger;
     }
@@ -195,6 +205,8 @@ public sealed class EmployeeService : IEmployeeService
                 .SingleOrDefaultAsync(e => e.Id == id, ct)
             ?? throw EmployeeNotFound();
 
+        await EnsureAssignedWorkStaysCoveredAsync(id, request, ct);
+
         // Rows are updated in place. There is exactly one per weekday, and the validator has
         // already made sure the request names all seven.
         foreach (var day in request.Days)
@@ -256,6 +268,61 @@ public sealed class EmployeeService : IEmployeeService
 
         return new MessageResponse("Zaposlenik je obrisan.");
     }
+
+    /// <summary>
+    /// A new schedule must still cover every hour of the future work this mechanic already has.
+    /// Otherwise those appointments would keep a mechanic who is not there; they are listed so
+    /// the administrator can hand them to someone else or move them first.
+    /// </summary>
+    private async Task EnsureAssignedWorkStaysCoveredAsync(
+        int employeeId,
+        EmployeeScheduleRequest request,
+        CancellationToken ct)
+    {
+        var now = _clock.UtcNow;
+
+        var assigned = await _db.Set<Appointment>()
+            .Where(a => a.AssignedEmployeeId == employeeId
+                        && a.Status != AppointmentStatus.Completed
+                        && a.Status != AppointmentStatus.Cancelled
+                        && a.ScheduledEndUtc > now)
+            .OrderBy(a => a.ScheduledStartUtc)
+            .Select(a => new { a.AppointmentNumber, a.ScheduledStartUtc, a.ScheduledEndUtc })
+            .ToListAsync(ct);
+
+        if (assigned.Count == 0)
+        {
+            return;
+        }
+
+        var mechanic = new MechanicRoster(
+            employeeId,
+            request.Days
+                .Where(d => d.IsWorkingDay)
+                .ToDictionary(d => d.DayOfWeek, d => new ShiftHours(d.StartTime, d.EndTime)));
+
+        var roster = (await _planner.LoadRosterAsync(ct)).With(mechanic);
+
+        var uncovered = assigned
+            .Where(a => !mechanic.Covers(_planner.WorkWithin(a.ScheduledStartUtc, a.ScheduledEndUtc, roster)))
+            .Select(a => $"{a.AppointmentNumber} ({Format(a.ScheduledStartUtc)} – {Format(a.ScheduledEndUtc)})")
+            .ToList();
+
+        if (uncovered.Count == 0)
+        {
+            return;
+        }
+
+        var listed = string.Join(", ", uncovered.Take(AffectedListedMax));
+        var more = uncovered.Count > AffectedListedMax ? $" i još {uncovered.Count - AffectedListedMax}" : string.Empty;
+
+        throw new ConflictException(
+            $"Novi raspored ne pokriva {uncovered.Count} budućih rezervacija dodijeljenih ovom mehaničaru: "
+            + $"{listed}{more}. Prvo ih dodijelite drugom mehaničaru ili pomjerite termine, pa sačuvajte raspored.");
+    }
+
+    private static string Format(DateTime value) =>
+        value.ToString("dd.MM.yyyy. HH:mm", CultureInfo.InvariantCulture);
 
     // Job count and rating are subqueries of the same statement, so a page of employees is one
     // round trip however many appointments each of them has.

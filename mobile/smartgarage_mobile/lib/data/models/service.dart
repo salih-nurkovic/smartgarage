@@ -65,30 +65,47 @@ enum ServiceSort {
 }
 
 class ServiceFilter {
-  const ServiceFilter({this.search = '', this.categoryId, this.maxPrice, this.maxDurationMinutes, this.sort = ServiceSort.name});
+  const ServiceFilter({
+    this.search = '',
+    this.categoryId,
+    this.minPrice,
+    this.maxPrice,
+    this.maxDurationMinutes,
+    this.engineTypeId,
+    this.sort = ServiceSort.name,
+  });
 
   final String search;
   final int? categoryId;
+  final double? minPrice;
   final double? maxPrice;
   final int? maxDurationMinutes;
+
+  /// Services for this engine, together with those for every engine.
+  final int? engineTypeId;
   final ServiceSort sort;
 
-  int get activeCount => [categoryId, maxPrice, maxDurationMinutes].where((v) => v != null).length +
+  int get activeCount =>
+      [categoryId, minPrice, maxPrice, maxDurationMinutes, engineTypeId].where((v) => v != null).length +
       (sort == ServiceSort.name ? 0 : 1);
 
   ServiceFilter copyWith({String? search}) => ServiceFilter(
         search: search ?? this.search,
         categoryId: categoryId,
+        minPrice: minPrice,
         maxPrice: maxPrice,
         maxDurationMinutes: maxDurationMinutes,
+        engineTypeId: engineTypeId,
         sort: sort,
       );
 
   Map<String, dynamic> toQuery() => {
         'search': search.trim(),
         'categoryId': categoryId,
+        'minPrice': minPrice,
         'maxPrice': maxPrice,
         'maxDurationMinutes': maxDurationMinutes,
+        'engineTypeId': engineTypeId,
         'orderBy': sort.orderBy,
         'descending': sort.descending,
         'isActive': true,
@@ -99,10 +116,12 @@ class ServiceFilter {
       other is ServiceFilter &&
       other.search == search &&
       other.categoryId == categoryId &&
+      other.minPrice == minPrice &&
       other.maxPrice == maxPrice &&
       other.maxDurationMinutes == maxDurationMinutes &&
+      other.engineTypeId == engineTypeId &&
       other.sort == sort;
 
   @override
-  int get hashCode => Object.hash(search, categoryId, maxPrice, maxDurationMinutes, sort);
+  int get hashCode => Object.hash(search, categoryId, minPrice, maxPrice, maxDurationMinutes, engineTypeId, sort);
 }

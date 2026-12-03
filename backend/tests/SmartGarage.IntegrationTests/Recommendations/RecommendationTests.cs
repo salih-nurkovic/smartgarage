@@ -2,6 +2,7 @@ using System.Net;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using SmartGarage.Application.Common;
 using SmartGarage.Application.Dtos.Recommendations;
 using SmartGarage.Domain.Enums;
 using SmartGarage.Infrastructure.Persistence;
@@ -128,6 +129,51 @@ public sealed class RecommendationTests
             again.Factors.Should().Contain(f => f.Code == "RECENTLY_DONE");
             again.Rank.Should().BeGreaterThan(withInterval.Rank);
         }
+    }
+
+    [Fact]
+    public async Task AlreadyDone_OnAnEarlierDay_NeedsThatDaysMileage_AndPlansTheNextReminderFromIt()
+    {
+        var (customer, _) = await _client.RegisterNewCustomerAsync();
+        var vehicle = await _client.CreateVehicleAsync(customer.AccessToken);
+        var service = (await _client.GetServicesForAsync(vehicle.EngineTypeId, customer.AccessToken))
+            .First(s => s.RecommendedMileageIntervalKm is not null && s.RecommendedMonthsInterval is not null);
+        var url = $"/api/recommendations/{service.Id}/done";
+        var earlier = DateTime.UtcNow.Date.AddMonths(-4);
+
+        async Task<HttpResponseMessage> MarkAsync(int? mileageKm) =>
+            await _client.SendJsonAsync(
+                HttpMethod.Post,
+                url,
+                new RecommendationDoneRequest
+                {
+                    VehicleId = vehicle.Id,
+                    PerformedAtUtc = earlier,
+                    PerformedAtMileageKm = mileageKm,
+                },
+                customer.AccessToken);
+
+        // Today's odometer does not describe a service four months ago.
+        var withoutMileage = await MarkAsync(null);
+        withoutMileage.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await withoutMileage.ReadAsync<ApiErrorResponse>()).Errors.Should().ContainKey("performedAtMileageKm");
+
+        (await MarkAsync(vehicle.CurrentMileageKm + 1)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        var thenKm = vehicle.CurrentMileageKm - 6000;
+        (await MarkAsync(thenKm)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<SmartGarageDbContext>();
+
+        (await db.UserServiceSignals.SingleAsync(s =>
+                s.UserId == customer.User.Id && s.SignalType == SignalType.MarkedDone))
+            .PerformedAtMileageKm.Should().Be(thenKm);
+
+        var next = await db.ServiceReminders.SingleAsync(r =>
+            r.VehicleId == vehicle.Id && r.ServiceId == service.Id && r.Status == ServiceReminderStatus.Pending);
+        next.DueMileageKm.Should().Be(thenKm + service.RecommendedMileageIntervalKm);
+        next.DueDateUtc.Should().Be(earlier.AddMonths(service.RecommendedMonthsInterval!.Value));
     }
 
     private async Task<RecommendationsResponse> GetAsync(int vehicleId, string token)

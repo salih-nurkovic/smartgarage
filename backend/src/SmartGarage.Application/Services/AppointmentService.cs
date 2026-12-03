@@ -302,7 +302,8 @@ public sealed class AppointmentService : IAppointmentService
                 // Price and duration come from the catalogue as it is at this moment. Nothing
                 // the client sent about either is used, or even accepted.
                 var services = await _db.Set<Service>()
-                    .Where(s => serviceIds.Contains(s.Id) && s.IsActive)
+                    .Where(ServiceAvailability.IsBookable)
+                    .Where(s => serviceIds.Contains(s.Id))
                     .Select(s => new
                     {
                         s.Id,
@@ -334,6 +335,7 @@ public sealed class AppointmentService : IAppointmentService
                     vehicle.Id,
                     customerId,
                     exceptAppointmentId: null,
+                    assignedEmployeeId: null,
                     token);
 
                 var now = _clock.UtcNow;
@@ -458,6 +460,7 @@ public sealed class AppointmentService : IAppointmentService
                     appointment.VehicleId,
                     appointment.CustomerId,
                     appointment.Id,
+                    appointment.AssignedEmployeeId,
                     token);
 
                 if (appointment.AssignedEmployeeId is { } employeeId)
@@ -516,21 +519,9 @@ public sealed class AppointmentService : IAppointmentService
             throw new ConflictException("Mehaničar se ne može dodijeliti završenoj ili otkazanoj rezervaciji.");
         }
 
-        var weekday = appointment.ScheduledStartUtc.DayOfWeek;
-        var startTime = TimeOnly.FromDateTime(appointment.ScheduledStartUtc);
-
         var employee = await _db.Set<EmployeeProfile>()
                 .Where(e => e.Id == request.EmployeeId)
-                .Select(e => new
-                {
-                    e.IsAvailableForAssignment,
-                    e.User.IsActive,
-                    WorksThen = e.Schedules.Any(
-                        s => s.DayOfWeek == weekday
-                             && s.IsWorkingDay
-                             && s.StartTime <= startTime
-                             && startTime < s.EndTime),
-                })
+                .Select(e => new { e.IsAvailableForAssignment, e.User.IsActive })
                 .SingleOrDefaultAsync(ct)
             ?? throw new ValidationException("employeeId", "Izabrani zaposlenik ne postoji.");
 
@@ -539,9 +530,16 @@ public sealed class AppointmentService : IAppointmentService
             throw new ValidationException("employeeId", "Izabrani zaposlenik trenutno ne prima nove poslove.");
         }
 
-        if (!employee.WorksThen)
+        // Every hour of the job has to fall inside the mechanic's shift, on every day it spans.
+        var roster = await _planner.LoadRosterAsync(ct);
+        var work = _planner.WorkWithin(appointment.ScheduledStartUtc, appointment.ScheduledEndUtc, roster);
+
+        if (roster.Find(request.EmployeeId)?.Covers(work) != true)
         {
-            throw new ValidationException("employeeId", "Izabrani zaposlenik ne radi u vrijeme ovog termina.");
+            throw new ValidationException(
+                "employeeId",
+                $"Izabrani mehaničar ne radi u cijelom trajanju ovog posla "
+                + $"({Format(appointment.ScheduledStartUtc)} – {Format(appointment.ScheduledEndUtc)}).");
         }
 
         await EnsureEmployeeIsFreeAsync(
@@ -681,17 +679,21 @@ public sealed class AppointmentService : IAppointmentService
 
     private static void EnsureWorkCanStart(Appointment appointment, DateTime now)
     {
-        if (appointment.AssignedEmployeeId is null)
+        if (WhyWorkCannotStart(appointment.AssignedEmployeeId is not null, appointment.ScheduledStartUtc, now)
+            is { } reason)
         {
-            throw new BusinessRuleException("Prije početka rada rezervaciji dodijelite mehaničara.");
-        }
-
-        if (now.Date < appointment.ScheduledStartUtc.Date)
-        {
-            throw new BusinessRuleException(
-                "Rad ne može početi prije dana za koji je rezervacija zakazana.");
+            throw new BusinessRuleException(reason);
         }
     }
+
+    // Shared by the start transition and the list of allowed actions, so the desktop never
+    // offers a start the server would refuse.
+    private static string? WhyWorkCannotStart(bool hasMechanic, DateTime scheduledStartUtc, DateTime now) =>
+        !hasMechanic
+            ? "Prije početka rada rezervaciji dodijelite mehaničara."
+            : now.Date < scheduledStartUtc.Date
+                ? "Rad ne može početi prije dana za koji je rezervacija zakazana."
+                : null;
 
     private async Task ApplyCompletionAsync(
         Appointment appointment,
@@ -735,22 +737,20 @@ public sealed class AppointmentService : IAppointmentService
 
         foreach (var service in appointment.Items.Select(i => i.Service))
         {
-            if (service.RecommendedMonthsInterval is null && service.RecommendedMileageIntervalKm is null)
-            {
-                continue;
-            }
+            var next = NextServiceReminder.For(
+                appointment.VehicleId,
+                service.Id,
+                service.RecommendedMonthsInterval,
+                service.RecommendedMileageIntervalKm,
+                now,
+                completion.MileageAtAppointmentKm,
+                now);
 
-            _db.Set<ServiceReminder>().Add(new ServiceReminder
+            if (next is not null)
             {
-                VehicleId = appointment.VehicleId,
-                ServiceId = service.Id,
-                DueDateUtc = service.RecommendedMonthsInterval is { } months ? now.AddMonths(months) : null,
-                DueMileageKm = service.RecommendedMileageIntervalKm is { } km
-                    ? completion.MileageAtAppointmentKm + km
-                    : null,
-                GeneratedFromAppointment = appointment,
-                CreatedAtUtc = now,
-            });
+                next.GeneratedFromAppointment = appointment;
+                _db.Set<ServiceReminder>().Add(next);
+            }
         }
     }
 
@@ -764,6 +764,7 @@ public sealed class AppointmentService : IAppointmentService
         int vehicleId,
         int customerId,
         int? exceptAppointmentId,
+        int? assignedEmployeeId,
         CancellationToken ct)
     {
         if (!_planner.IsSlotStart(start))
@@ -773,10 +774,11 @@ public sealed class AppointmentService : IAppointmentService
                 "Termin mora početi na pun sat unutar radnog vremena servisa.");
         }
 
-        var workingDays = await _planner.LoadWorkingDaysAsync(ct);
-        var end = _planner.EndOf(start, durationMinutes, workingDays);
+        var roster = await _planner.LoadRosterAsync(ct);
+        var work = _planner.Plan(start, durationMinutes, roster);
+        var end = work.Count == 0 ? start : work[^1].EndUtc;
         var booked = await _planner.LoadBookedAsync(start, end, exceptAppointmentId, ct);
-        var state = _planner.Evaluate(start, end, workingDays, booked);
+        var state = _planner.Evaluate(start, work, roster, booked, assignedEmployeeId);
 
         if (!state.IsAvailable)
         {
@@ -891,7 +893,14 @@ public sealed class AppointmentService : IAppointmentService
                     actions.Add(AppointmentActions.Confirm);
                     break;
                 case AppointmentStatus.InProgress:
-                    actions.Add(AppointmentActions.Start);
+                    detail.StartBlockedReason = WhyWorkCannotStart(
+                        detail.AssignedEmployeeName is not null, detail.ScheduledStartUtc, _clock.UtcNow);
+
+                    if (detail.StartBlockedReason is null)
+                    {
+                        actions.Add(AppointmentActions.Start);
+                    }
+
                     break;
                 case AppointmentStatus.Completed:
                     actions.Add(AppointmentActions.Complete);

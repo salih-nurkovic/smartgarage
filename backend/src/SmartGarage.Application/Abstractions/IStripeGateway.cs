@@ -43,6 +43,8 @@ public interface IStripeGateway
         string idempotencyKey,
         CancellationToken ct);
 
+    Task<StripeRefundResult> GetRefundAsync(string refundId, CancellationToken ct);
+
     /// <summary>
     /// Verifies the <c>Stripe-Signature</c> header against the webhook secret and reads the
     /// event. Throws when the signature does not match, so an unsigned or forged request never

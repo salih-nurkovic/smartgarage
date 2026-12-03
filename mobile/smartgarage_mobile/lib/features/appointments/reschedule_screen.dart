@@ -103,6 +103,7 @@ class _RescheduleScreenState extends ConsumerState<RescheduleScreen> {
             const SizedBox(height: 20),
             SlotPicker(
               serviceIds: [for (final item in appointment.items) item.serviceId],
+              appointmentId: appointment.id,
               date: _date,
               selected: _slot,
               onDateChanged: (d) => setState(() => _date = d),

@@ -25,6 +25,10 @@ public interface IVehicleService : ICrudService<VehicleResponse, VehicleSearchRe
 public sealed class VehicleService
     : CrudService<Vehicle, VehicleResponse, VehicleSearchRequest, VehicleRequest>, IVehicleService
 {
+    private const string VehicleHasHistoryMessage =
+        "Vozilo ima historiju servisa, pa se ovaj podatak ne može mijenjati. "
+        + "Ako je riječ o drugom vozilu, dodajte ga kao novo.";
+
     private readonly ICurrentUserService _currentUser;
     private readonly IDateTimeProvider _clock;
 
@@ -174,21 +178,49 @@ public sealed class VehicleService
 
         var model = await Db.Set<VehicleModel>()
             .Where(m => m.Id == request.ModelId)
-            .Select(m => new { m.BrandId })
+            .Select(m => new { m.BrandId, m.IsActive })
+            .SingleOrDefaultAsync(ct);
+        var brand = await Db.Set<VehicleBrand>()
+            .Where(b => b.Id == request.BrandId)
+            .Select(b => new { b.IsActive })
+            .SingleOrDefaultAsync(ct);
+        var engine = await Db.Set<EngineType>()
+            .Where(e => e.Id == request.EngineTypeId)
+            .Select(e => new { e.IsActive })
             .SingleOrDefaultAsync(ct);
 
-        if (!await Db.Set<VehicleBrand>().AnyAsync(b => b.Id == request.BrandId, ct))
+        // Only active values may be chosen, as the form offers no others. A value the vehicle
+        // already has stays valid after it is deactivated, so editing the plate does not force
+        // a new brand on an older car.
+        if (brand is null)
         {
             errors["brandId"] = ["Izabrana marka vozila ne postoji."];
+        }
+        else if (!brand.IsActive && existing?.BrandId != request.BrandId)
+        {
+            errors["brandId"] = ["Izabrana marka vozila više nije dostupna."];
         }
         else if (model is null || model.BrandId != request.BrandId)
         {
             errors["modelId"] = ["Izabrani model ne pripada izabranoj marki."];
         }
+        else if (!model.IsActive && existing?.ModelId != request.ModelId)
+        {
+            errors["modelId"] = ["Izabrani model više nije dostupan."];
+        }
 
-        if (!await Db.Set<EngineType>().AnyAsync(e => e.Id == request.EngineTypeId, ct))
+        if (engine is null)
         {
             errors["engineTypeId"] = ["Izabrani tip motora ne postoji."];
+        }
+        else if (!engine.IsActive && existing?.EngineTypeId != request.EngineTypeId)
+        {
+            errors["engineTypeId"] = ["Izabrani tip motora više nije dostupan."];
+        }
+
+        if (existing is not null)
+        {
+            await EnsureSameVehicleAsync(existing, request, vin, errors, ct);
         }
 
         // Checked against every owner's vehicles, not just the caller's: a VIN identifies one
@@ -217,6 +249,39 @@ public sealed class VehicleService
         if (errors.Count > 0)
         {
             throw new ValidationException(errors);
+        }
+    }
+
+    /// <summary>
+    /// A record with service history stays the vehicle that history belongs to. Correcting its
+    /// plate or odometer is an edit; a different chassis, make, model, engine or year is a
+    /// different vehicle, and would carry this one's appointments and payments with it.
+    /// </summary>
+    private async Task EnsureSameVehicleAsync(
+        Vehicle existing,
+        VehicleRequest request,
+        string vin,
+        Dictionary<string, string[]> errors,
+        CancellationToken ct)
+    {
+        var identityChanges = new Dictionary<string, bool>(StringComparer.Ordinal)
+        {
+            ["vin"] = existing.Vin != vin,
+            ["brandId"] = existing.BrandId != request.BrandId,
+            ["modelId"] = existing.ModelId != request.ModelId,
+            ["engineTypeId"] = existing.EngineTypeId != request.EngineTypeId,
+            ["productionYear"] = existing.ProductionYear != request.ProductionYear,
+        };
+
+        if (!identityChanges.Values.Any(changed => changed)
+            || !await Db.Set<Appointment>().IgnoreQueryFilters().AnyAsync(a => a.VehicleId == existing.Id, ct))
+        {
+            return;
+        }
+
+        foreach (var field in identityChanges.Where(c => c.Value).Select(c => c.Key))
+        {
+            errors.TryAdd(field, [VehicleHasHistoryMessage]);
         }
     }
 

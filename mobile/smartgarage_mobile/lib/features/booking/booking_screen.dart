@@ -15,10 +15,22 @@ import '../../data/models/service.dart';
 import '../../data/models/vehicle.dart';
 import 'slot_picker.dart';
 
-/// The whole active catalogue fits in one page; the booking list needs all of it.
+// The largest page the API serves.
+const _cataloguePageSize = 100;
+
+/// Every bookable service, page after page: a service on page two must be just as easy to
+/// pick as one on page one.
 final bookableServicesProvider = FutureProvider.autoDispose<List<ServiceItem>>((ref) async {
-  final page = await ref.watch(catalogRepositoryProvider).services(const ServiceFilter(), pageSize: 100);
-  return page.items;
+  final repository = ref.watch(catalogRepositoryProvider);
+  final services = <ServiceItem>[];
+
+  for (var page = 1;; page++) {
+    final result = await repository.services(const ServiceFilter(), page: page, pageSize: _cataloguePageSize);
+    services.addAll(result.items);
+    if (result.items.isEmpty || services.length >= result.totalCount) {
+      return services;
+    }
+  }
 });
 
 /// Booking in the four steps of the approved mockups: vehicle, services, date and time,
@@ -38,6 +50,7 @@ class _BookingScreenState extends ConsumerState<BookingScreen> {
   static const _stepTitles = ['Izaberite vozilo', 'Izaberite usluge', 'Datum i vrijeme', 'Potvrda rezervacije'];
 
   final _notes = TextEditingController();
+  final _serviceSearch = TextEditingController();
   late int _step = widget.vehicleId == null ? 0 : 1;
   late int? _vehicleId = widget.vehicleId;
   late final Set<int> _serviceIds = {?widget.serviceId};
@@ -49,6 +62,7 @@ class _BookingScreenState extends ConsumerState<BookingScreen> {
   @override
   void dispose() {
     _notes.dispose();
+    _serviceSearch.dispose();
     super.dispose();
   }
 
@@ -59,6 +73,7 @@ class _BookingScreenState extends ConsumerState<BookingScreen> {
         _date = null;
         _slot = null;
         _notes.clear();
+        _serviceSearch.clear();
       });
 
   Future<void> _confirm(Vehicle vehicle, List<ServiceItem> services, MoneyFormat money) async {
@@ -253,6 +268,12 @@ class _BookingScreenState extends ConsumerState<BookingScreen> {
     final minutes = chosen.fold<int>(0, (sum, s) => sum + s.durationMinutes);
     final tooMany = chosen.length > _maxServices;
 
+    // Searching only narrows what is listed; what was already chosen stays chosen.
+    final term = _serviceSearch.text.trim().toLowerCase();
+    final shown = term.isEmpty
+        ? suitable
+        : suitable.where((s) => s.name.toLowerCase().contains(term) || _serviceIds.contains(s.id)).toList();
+
     return Column(
       children: [
         Expanded(
@@ -265,7 +286,16 @@ class _BookingScreenState extends ConsumerState<BookingScreen> {
                 style: const TextStyle(color: AppColors.textSecondary),
               ),
               const SizedBox(height: 12),
-              for (final service in suitable)
+              TextField(
+                controller: _serviceSearch,
+                onChanged: (_) => setState(() {}),
+                textInputAction: TextInputAction.search,
+                decoration: const InputDecoration(hintText: 'Pretraži usluge', prefixIcon: Icon(Icons.search)),
+              ),
+              const SizedBox(height: 12),
+              if (shown.isEmpty)
+                const Text('Nijedna usluga ne odgovara pretrazi.', style: TextStyle(color: AppColors.textSecondary)),
+              for (final service in shown)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 10),
                   child: _SelectableCard(

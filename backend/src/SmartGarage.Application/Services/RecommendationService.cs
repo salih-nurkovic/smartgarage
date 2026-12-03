@@ -224,10 +224,26 @@ public sealed class RecommendationService : IRecommendationService
             throw new ValidationException("performedAtUtc", "Datum ne može biti u budućnosti.");
         }
 
-        var mileage = await _db.Set<Vehicle>()
+        var currentMileage = await _db.Set<Vehicle>()
             .Where(v => v.Id == request.VehicleId)
             .Select(v => v.CurrentMileageKm)
             .SingleAsync(ct);
+
+        // The date and the reading must describe the same occasion: today's odometer next to a
+        // date months ago would make the recommender count kilometres that were never driven
+        // since that service.
+        var mileage = request.PerformedAtMileageKm
+            ?? (performedAt.Date == now.Date
+                ? currentMileage
+                : throw new ValidationException(
+                    "performedAtMileageKm", "Unesite kilometražu vozila u vrijeme kada je usluga obavljena."));
+
+        if (mileage > currentMileage)
+        {
+            throw new ValidationException(
+                "performedAtMileageKm",
+                $"Kilometraža u vrijeme servisa ne može biti veća od trenutne ({currentMileage} km).");
+        }
 
         // Records the work and its mileage, which restarts the interval clock for this service
         // on this vehicle: the recommender counts kilometres and months from here.
@@ -254,6 +270,26 @@ public sealed class RecommendationService : IRecommendationService
             reminder.Status = ServiceReminderStatus.Fulfilled;
         }
 
+        // The next one is planned from this occasion, as after a completed appointment.
+        var intervals = await _db.Set<Service>()
+            .Where(s => s.Id == serviceId)
+            .Select(s => new { s.RecommendedMonthsInterval, s.RecommendedMileageIntervalKm })
+            .SingleAsync(ct);
+
+        var next = NextServiceReminder.For(
+            request.VehicleId,
+            serviceId,
+            intervals.RecommendedMonthsInterval,
+            intervals.RecommendedMileageIntervalKm,
+            performedAt,
+            mileage,
+            now);
+
+        if (next is not null)
+        {
+            _db.Set<ServiceReminder>().Add(next);
+        }
+
         await _db.SaveChangesAsync(ct);
         return new MessageResponse("Usluga je označena kao obavljena. Preporuke su ažurirane.");
     }
@@ -269,7 +305,7 @@ public sealed class RecommendationService : IRecommendationService
 
             var rows = await _db.Set<Service>()
                 .AsNoTracking()
-                .Where(s => s.IsActive && s.Category.IsActive)
+                .Where(ServiceAvailability.IsBookable)
                 .Select(s => new
                 {
                     s.Id,
@@ -364,7 +400,9 @@ public sealed class RecommendationService : IRecommendationService
         var userId = _currentUser.RequireUserId();
 
         var ownsVehicle = await _db.Set<Vehicle>().AnyAsync(v => v.Id == vehicleId && v.OwnerId == userId, ct);
-        var serviceExists = await _db.Set<Service>().AnyAsync(s => s.Id == serviceId && s.IsActive, ct);
+        var serviceExists = await _db.Set<Service>()
+            .Where(ServiceAvailability.IsBookable)
+            .AnyAsync(s => s.Id == serviceId, ct);
 
         return (ownsVehicle, serviceExists) switch
         {

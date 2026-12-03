@@ -55,32 +55,39 @@ public sealed class ReminderService : IReminderService
 
         var now = _clock.UtcNow;
         var until = now.AddHours(_booking.ReminderHoursBefore);
-        var notifications = _db.Set<Notification>().IgnoreQueryFilters();
 
-        // An appointment that already has a reminder notification is skipped, so running the
-        // scan every hour reminds each customer exactly once.
+        // The reminder belongs to the time it announced. Running the scan every hour reminds
+        // each customer once per time, and moving the appointment makes the new time due again.
         var due = await _db.Set<Appointment>()
             .Where(a => a.Status == AppointmentStatus.Confirmed
                         && a.ScheduledStartUtc > now
                         && a.ScheduledStartUtc <= until
-                        && !notifications.Any(n =>
-                            n.Type == NotificationType.AppointmentReminder
-                            && n.RelatedEntityType == nameof(Appointment)
-                            && n.RelatedEntityId == a.Id))
+                        && (a.ReminderSentForStartUtc == null || a.ReminderSentForStartUtc != a.ScheduledStartUtc))
             .OrderBy(a => a.ScheduledStartUtc)
             .Take(BatchSize)
-            .Select(a => new AppointmentReminderDueEvent
-            {
-                AppointmentId = a.Id,
-                AppointmentNumber = a.AppointmentNumber,
-                CustomerId = a.CustomerId,
-                ScheduledStartUtc = a.ScheduledStartUtc,
-            })
             .ToListAsync(ct);
 
-        foreach (var reminder in due)
+        foreach (var appointment in due)
         {
-            await _events.PublishAsync(reminder, MessageRouting.RoutingKeys.AppointmentReminderDue, ct);
+            appointment.ReminderSentForStartUtc = appointment.ScheduledStartUtc;
+        }
+
+        // Marked first, as for service reminders: a failed publish costs one reminder rather
+        // than sending the same one on every run.
+        await _db.SaveChangesAsync(ct);
+
+        foreach (var appointment in due)
+        {
+            await _events.PublishAsync(
+                new AppointmentReminderDueEvent
+                {
+                    AppointmentId = appointment.Id,
+                    AppointmentNumber = appointment.AppointmentNumber,
+                    CustomerId = appointment.CustomerId,
+                    ScheduledStartUtc = appointment.ScheduledStartUtc,
+                },
+                MessageRouting.RoutingKeys.AppointmentReminderDue,
+                ct);
         }
 
         return due.Count;

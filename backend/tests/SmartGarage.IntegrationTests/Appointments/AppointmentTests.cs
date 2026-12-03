@@ -193,7 +193,9 @@ public sealed class AppointmentTests
         (await _client.PostEmptyAsync($"{url}/confirm", employee.AccessToken))
             .StatusCode.Should().Be(HttpStatusCode.Conflict);
 
-        // Nobody is assigned yet, so work cannot start.
+        // Nobody is assigned yet, so work cannot start - and the desktop is told so before it asks.
+        confirmed.AllowedActions.Should().NotContain(AppointmentActions.Start);
+        confirmed.StartBlockedReason.Should().Contain("mehaničara");
         (await _client.PostEmptyAsync($"{url}/start", employee.AccessToken))
             .StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
 
@@ -208,6 +210,8 @@ public sealed class AppointmentTests
         assigned.AssignedEmployeePhone.Should().Be(mechanic.PhoneNumber);
 
         // Still days away: the vehicle is not in the garage yet.
+        assigned.AllowedActions.Should().NotContain(AppointmentActions.Start);
+        assigned.StartBlockedReason.Should().Contain("prije dana");
         (await _client.PostEmptyAsync($"{url}/start", employee.AccessToken))
             .StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
 
@@ -219,6 +223,7 @@ public sealed class AppointmentTests
             var started = await (await _client.PostEmptyAsync($"{url}/start", employee.AccessToken))
                 .ReadAsync<AppointmentDetailResponse>();
             started.Status.Should().Be(AppointmentStatus.InProgress);
+            started.StartBlockedReason.Should().BeNull();
 
             // Work is under way: stopping it now is an administrator's decision alone.
             started.AllowedActions.Should().Contain(AppointmentActions.Complete);

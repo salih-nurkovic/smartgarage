@@ -4,6 +4,7 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using SmartGarage.Application.Common;
+using SmartGarage.Application.Dtos.Appointments;
 using SmartGarage.Application.Dtos.Auth;
 using SmartGarage.Application.Dtos.Employees;
 using SmartGarage.Domain.Constants;
@@ -230,6 +231,63 @@ public sealed class EmployeeTests
         (await duplicate.ReadAsync<ApiErrorResponse>()).Errors.Should().ContainKey("userName");
     }
 
+    [Fact]
+    public async Task Assignment_NeedsTheMechanicOnShiftForTheWholeJob_AndAScheduleCannotDropAssignedWork()
+    {
+        var admin = await _client.LoginAsync("admin");
+        var mechanic = await (await _client.SendJsonAsync(
+                HttpMethod.Post, "/api/employees", NewEmployee(), admin.AccessToken))
+            .ReadAsync<EmployeeResponse>();
+        var scheduleUrl = $"/api/employees/{mechanic.Id}/schedule";
+
+        (await _client.SendJsonAsync(
+                HttpMethod.Put, scheduleUrl, new EmployeeScheduleRequest { Days = Weekdays(8, 12) }, admin.AccessToken))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var (customer, _) = await _client.RegisterNewCustomerAsync();
+        var vehicle = await _client.CreateVehicleAsync(customer.AccessToken);
+        var service = (await _client.GetServicesForAsync(vehicle.EngineTypeId, customer.AccessToken))
+            .First(s => s.EstimatedDurationMinutes <= 60);
+
+        var morning = await _client.BookAsync(customer.AccessToken, vehicle.Id, TestData.Slot(6, 9), service.Id);
+        var afternoon = await _client.BookAsync(customer.AccessToken, vehicle.Id, TestData.Slot(6, 14), service.Id);
+
+        // The afternoon job is entirely outside the morning shift.
+        var refused = await _client.SendJsonAsync(
+            HttpMethod.Post,
+            $"/api/appointments/{afternoon.Id}/assign",
+            new AppointmentAssignRequest { EmployeeId = mechanic.Id },
+            admin.AccessToken);
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await refused.ReadAsync<ApiErrorResponse>()).Errors.Should().ContainKey("employeeId");
+
+        (await _client.SendJsonAsync(
+                HttpMethod.Post,
+                $"/api/appointments/{morning.Id}/assign",
+                new AppointmentAssignRequest { EmployeeId = mechanic.Id },
+                admin.AccessToken))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // A later shift would leave the 09:00 job without its mechanic, so it is refused and
+        // the appointment is named.
+        var dropsWork = await _client.SendJsonAsync(
+            HttpMethod.Put, scheduleUrl, new EmployeeScheduleRequest { Days = Weekdays(10, 17) }, admin.AccessToken);
+        dropsWork.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await dropsWork.ReadAsync<ApiErrorResponse>()).Detail.Should().Contain(morning.AppointmentNumber);
+
+        // Moving the job to a time outside the shift is refused for the same reason.
+        (await _client.SendJsonAsync(
+                HttpMethod.Put,
+                $"/api/appointments/{morning.Id}/reschedule",
+                new AppointmentRescheduleRequest { NewStartUtc = TestData.Slot(6, 15) },
+                admin.AccessToken))
+            .StatusCode.Should().Be(HttpStatusCode.Conflict);
+
+        (await _client.SendJsonAsync(
+                HttpMethod.Put, scheduleUrl, new EmployeeScheduleRequest { Days = Weekdays(8, 17) }, admin.AccessToken))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
     private static EmployeeCreateRequest NewEmployee()
     {
         var userName = $"radnik{Guid.NewGuid():N}"[..20];
@@ -259,4 +317,11 @@ public sealed class EmployeeTests
 
     private static List<EmployeeScheduleDay> Week(int startHour, int endHour) =>
         Enum.GetValues<DayOfWeek>().Select(day => Day(day, startHour, endHour)).ToList();
+
+    private static List<EmployeeScheduleDay> Weekdays(int startHour, int endHour) =>
+        Week(startHour, endHour)
+            .Select(d => d.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday
+                ? new EmployeeScheduleDay { DayOfWeek = d.DayOfWeek, StartTime = d.StartTime, EndTime = d.EndTime }
+                : d)
+            .ToList();
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -10,10 +12,27 @@ import '../../core/widgets/desktop.dart';
 import '../../core/widgets/dialogs.dart';
 import '../../core/widgets/paged_view.dart';
 import '../../data/models/notification.dart';
+import '../../data/repositories.dart';
 
 /// The staff member's inbox. New notifications arrive live.
-class NotificationsScreen extends ConsumerWidget {
+class NotificationsScreen extends ConsumerStatefulWidget {
   const NotificationsScreen({super.key});
+
+  @override
+  ConsumerState<NotificationsScreen> createState() => _NotificationsScreenState();
+}
+
+class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
+  final _search = TextEditingController();
+  Timer? _debounce;
+  var _term = '';
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _search.dispose();
+    super.dispose();
+  }
 
   Future<void> _act(BuildContext context, WidgetRef ref, Future<void> Function() action, [String? done]) async {
     try {
@@ -43,7 +62,7 @@ class NotificationsScreen extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final repository = ref.watch(notificationRepositoryProvider);
     final unread = ref.watch(unreadCountProvider).value ?? 0;
 
@@ -60,10 +79,36 @@ class NotificationsScreen extends ConsumerWidget {
           disabledReason: 'Nema nepročitanih obavijesti.',
         ),
       ],
-      body: PagedView<AppNotification>(
-        reloadKey: ref.watch(notificationsVersionProvider),
-        fetch: (page) => repository.list(page: page),
-        emptyMessage: 'Nemate obavijesti.',
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: TextField(
+                controller: _search,
+                decoration: const InputDecoration(
+                  hintText: 'Pretraži naslov i tekst obavijesti...',
+                  prefixIcon: Icon(Icons.search),
+                ),
+                onChanged: (value) {
+                  _debounce?.cancel();
+                  _debounce = Timer(const Duration(milliseconds: 400), () => setState(() => _term = value.trim()));
+                },
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Expanded(child: _list(repository)),
+        ],
+      ),
+    );
+  }
+
+  Widget _list(NotificationRepository repository) => PagedView<AppNotification>(
+        reloadKey: (ref.watch(notificationsVersionProvider), _term),
+        fetch: (page) => repository.list(page: page, search: _term),
+        emptyMessage: _term.isEmpty ? 'Nemate obavijesti.' : 'Nijedna obavijest ne sadrži „$_term".',
         builder: (context, items, _) => Column(
           children: [
             for (final n in items)
@@ -113,7 +158,5 @@ class NotificationsScreen extends ConsumerWidget {
               ),
           ],
         ),
-      ),
-    );
-  }
+      );
 }

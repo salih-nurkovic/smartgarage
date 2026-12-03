@@ -163,9 +163,11 @@ class _PaymentsScreenState extends ConsumerState<PaymentsScreen> {
                   TableColumn(
                     'Status',
                     (p) => StatusTag(
-                      label: p.refundedAmount > 0
-                          ? '${p.status.label}, vraćeno ${money(p.refundedAmount)}'
-                          : p.status.label,
+                      label: [
+                        p.status.label,
+                        if (p.refundedAmount > 0) 'vraćeno ${money(p.refundedAmount)}',
+                        if (p.pendingRefundAmount > 0) 'povrat ${money(p.pendingRefundAmount)} u obradi',
+                      ].join(', '),
                       color: p.status.color,
                       icon: p.status.icon,
                     ),
@@ -235,13 +237,26 @@ class _PaymentDialogState extends ConsumerState<_PaymentDialog> {
       _fieldErrors = const {};
     });
     try {
-      await ref.read(paymentRepositoryProvider).refund(payment.id, amount: amount, reason: _reason.text.trim());
+      final updated = await ref
+          .read(paymentRepositoryProvider)
+          .refund(payment.id, amount: amount, reason: _reason.text.trim());
       _changed = true;
       _amount.clear();
       _reason.clear();
       ref.invalidate(_paymentProvider(widget.paymentId));
       if (mounted) {
-        showMessage(context, 'Povrat za ${payment.number} je izvršen.');
+        // Said as Stripe answered it: a refund it has not confirmed is not reported as done.
+        final latest = updated.refunds.last;
+        showMessage(
+          context,
+          latest.isConfirmed
+              ? 'Povrat ${money(latest.amount)} za ${payment.number} je izvršen.'
+              : latest.isPending
+              ? 'Zahtjev za povrat ${money(latest.amount)} je poslan. Stripe ga još obrađuje; '
+                    'kupac će biti obaviješten kada povrat bude potvrđen.'
+              : 'Stripe je odbio povrat za ${payment.number}.',
+          error: !latest.isConfirmed && !latest.isPending,
+        );
       }
     } on ApiException catch (error) {
       setState(() {
@@ -292,6 +307,8 @@ class _PaymentDialogState extends ConsumerState<_PaymentDialog> {
                 ),
                 KeyValueRow(label: 'Naplaćeno', value: money(p.amountCharged)),
                 KeyValueRow(label: 'Vraćeno', value: money(p.refundedAmount)),
+                if (p.pendingRefundAmount > 0)
+                  KeyValueRow(label: 'Povrat u obradi', value: money(p.pendingRefundAmount)),
                 KeyValueRow(label: 'Može se vratiti', value: money(p.refundableAmount)),
                 if (p.failureReason case final reason?) KeyValueRow(label: 'Razlog neuspjeha', value: reason),
                 Align(
@@ -312,7 +329,18 @@ class _PaymentDialogState extends ConsumerState<_PaymentDialog> {
                     ListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.undo, color: AppColors.accent),
+                      leading: Icon(
+                        refund.isConfirmed
+                            ? Icons.check_circle_outline
+                            : refund.isPending
+                            ? Icons.hourglass_top
+                            : Icons.error_outline,
+                        color: refund.isConfirmed
+                            ? AppColors.success
+                            : refund.isPending
+                            ? AppColors.accent
+                            : AppColors.danger,
+                      ),
                       title: Text('${money(refund.amount)} — ${refund.statusLabel}'),
                       subtitle: Text('${Fmt.dateTime(refund.requestedAtUtc)} • ${refund.reason}'),
                     ),
@@ -320,9 +348,11 @@ class _PaymentDialogState extends ConsumerState<_PaymentDialog> {
                 const Divider(height: 24),
                 if (p.refundableAmount <= 0)
                   BlockedReason(
-                    p.status == PaymentStatus.succeeded
-                        ? 'Cijeli naplaćeni iznos je već vraćen.'
-                        : 'Povrat je moguć samo za uspješno plaćanje.',
+                    p.status != PaymentStatus.succeeded
+                        ? 'Povrat je moguć samo za uspješno plaćanje.'
+                        : p.pendingRefundAmount > 0
+                        ? 'Ostatak iznosa čeka potvrdu Stripea za povrat koji je u obradi.'
+                        : 'Cijeli naplaćeni iznos je već vraćen.',
                   )
                 else
                   Form(

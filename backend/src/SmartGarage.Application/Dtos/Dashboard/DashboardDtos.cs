@@ -1,9 +1,12 @@
+using SmartGarage.Application.Dtos.Activity;
+
 namespace SmartGarage.Application.Dtos.Dashboard;
 
 /// <summary>
-/// One headline number with its change. <see cref="ChangePercent"/> compares this month so far
-/// with the same number of days of the previous month; it is null when there is nothing to
-/// compare with.
+/// One headline number with its change, always of that same number. For totals over time it
+/// compares this month so far with the same number of days of the previous month; for the
+/// open appointments, the count now with the count at the same point of last month. It is
+/// null when there is nothing to compare with.
 /// </summary>
 public sealed record KpiResponse(decimal Value, decimal? ChangePercent);
 
@@ -29,4 +32,9 @@ public sealed class DashboardResponse
 
     /// <summary>Completed work by service category over the last six months.</summary>
     public required IReadOnlyList<ServiceShareResponse> ServiceDistribution { get; init; }
+
+    /// <summary>
+    /// What customers and staff did most recently. Payments appear for administrators only.
+    /// </summary>
+    public required IReadOnlyList<ActivityItemResponse> RecentActivity { get; init; }
 }

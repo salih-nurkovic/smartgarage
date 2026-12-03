@@ -242,14 +242,14 @@ flutter build apk --release
 | Dio | Ekrani |
 |---|---|
 | Nalog | Prijava, registracija (uvijek kao kupac), reset lozinke kodom iz e-maila, profil sa slikom, promjena lozinke, odjava (sesija se poništava i na serveru) |
-| Vozila | Lista sa kilometražom, zadnjim i sljedećim servisom; dodavanje i uređivanje (marka → model iz baze); brisanje vozila bez rezervacija |
-| Usluge | Katalog sa pretragom, filterima (kategorija, cijena, trajanje) i sortiranjem; detalji usluge sa ocjenama |
-| Zakazivanje | Četiri koraka kao u prijavi: vozilo → usluge → datum i termin (puni sati 08:00–16:00, slobodna mjesta sa servera) → potvrda |
+| Vozila | Lista sa kilometražom, zadnjim i sljedećim servisom; historija po vozilu (rezervacije, završeni servisi, uplate); dodavanje i uređivanje (marka → model iz baze, samo aktivne vrijednosti); vozilu sa historijom se ne mijenjaju VIN, marka, model, motor ni godište; brisanje vozila bez rezervacija |
+| Usluge | Katalog sa pretragom, filterima (kategorija, raspon cijene, tip motora, trajanje) i sortiranjem; detalji usluge sa ocjenama |
+| Zakazivanje | Četiri koraka kao u prijavi: vozilo → usluge (cijeli katalog, sa pretragom) → datum i termin (puni sati 08:00–16:00, nude se samo termini u kojima neki mehaničar radi cijelo vrijeme posla) → potvrda |
 | Rezervacije | **Master-detail forma**: historija sa brojačima i filterom statusa → detalji (usluge, termin, mehaničar, plaćanje, historija statusa); otkazivanje sa razlogom i promjena termina |
 | Plaćanje | Stripe PaymentSheet unutar aplikacije, nakon završenog servisa; status „Plaćeno" postavlja isključivo server; pregled plaćanja i povrata |
 | Recenzije | Prosjek i raspodjela 5★–1★, nova recenzija za završen servis, brisanje vlastite |
-| Obavijesti | Stižu uživo preko SignalR-a (uz periodičnu provjeru kad veza nije dostupna); označi pročitano, označi sve, obriši |
-| Preporuke | Po vozilu, sa hitnošću i objašnjenjem; „Zakaži" i „Obavljeno" |
+| Obavijesti | Stižu uživo preko SignalR-a (uz periodičnu provjeru kad veza nije dostupna); pretraga po naslovu i tekstu; označi pročitano, označi sve, obriši |
+| Preporuke | Po vozilu, sa hitnošću i objašnjenjem; „Zakaži" i „Obavljeno" (datum i kilometraža tog servisa) |
 
 ### Odstupanje od mockup-a
 
@@ -292,17 +292,17 @@ Za build sa pluginima Windows traži uključen **Developer Mode** (Postavke → 
 
 | Ekran | Administrator | Zaposlenik |
 |---|---|---|
-| Dashboard: KPI sa promjenom u odnosu na prošli mjesec, prihod po mjesecima, raspodjela usluga, nadolazeće rezervacije | ✓ | ✓ bez prihoda |
-| Rezervacije: brojači, pretraga, filter statusa i perioda, detalji sa potvrdom, dodjelom mehaničara, pomjeranjem, početkom, završetkom i otkazivanjem uz razlog | ✓ | ✓ bez dodjele |
-| Usluge: kartice, dodavanje i uređivanje sa slikom, oznakama i tipovima motora | ✓ | |
-| Zaposlenici: kartice, dodavanje, uređivanje, radno vrijeme, deaktivacija | ✓ | |
-| Korisnici: pretraga, uloge, aktivacija i deaktivacija uz razlog, nova lozinka bez stare | ✓ | |
-| Plaćanja: prihod, transakcije, povrat novca do stvarno naplaćenog iznosa | ✓ | |
+| Dashboard: KPI sa promjenom u odnosu na prošli mjesec, prihod po mjesecima, raspodjela usluga, nadolazeće rezervacije, aktivnost korisnika | ✓ | ✓ bez prihoda i uplata |
+| Rezervacije: brojači, pretraga, filter statusa i perioda, detalji sa potvrdom, dodjelom mehaničara (koji radi cijelo vrijeme posla), pomjeranjem, početkom (uz razlog kad još nije moguć), završetkom i otkazivanjem uz razlog | ✓ | ✓ bez dodjele |
+| Usluge: kartice, pretraga, filter kategorije, raspona cijene i statusa, dodavanje i uređivanje sa slikom, oznakama i tipovima motora | ✓ | |
+| Zaposlenici: kartice, pregled dodijeljenih poslova i aktivnosti, dodavanje, uređivanje, radno vrijeme (ne može ostaviti dodijeljeni posao bez mehaničara), deaktivacija | ✓ | |
+| Korisnici: pretraga, pregled (vozila, rezervacije, plaćanja, aktivnost), uloge, aktivacija i deaktivacija uz razlog, nova lozinka bez stare | ✓ | |
+| Plaćanja: prihod, transakcije, povrat novca do stvarno naplaćenog iznosa; povrat se računa izvršenim tek kad ga Stripe potvrdi | ✓ | |
 | Recenzije: sakrivanje i ponovno prikazivanje | ✓ | |
 | Izvještaji: period, KPI sa promjenom prema prethodnom periodu iste dužine, prihodi i rezervacije po periodu, distribucija usluga, tabele; izvoz u PDF i ispis | ✓ | |
 | Šifarnici: kategorije, oznake, marke, modeli, tipovi motora | ✓ | |
 | Log grešaka sa stack traceom | ✓ | |
-| Obavijesti uživo, moj profil i promjena lozinke | ✓ | ✓ |
+| Obavijesti uživo sa pretragom, moj profil i promjena lozinke | ✓ | ✓ |
 
 Nedostupne akcije ostaju vidljive, ali onemogućene, uz objašnjenje zašto (npr. brisanje usluge koja je na rezervacijama). Rezervacije i plaćanja prikazuju broj (`APP-…`, `PAY-…`), nikad ID iz baze.
 

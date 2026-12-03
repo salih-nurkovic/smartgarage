@@ -25,17 +25,50 @@ class ServicesScreen extends ConsumerStatefulWidget {
 
 class _ServicesScreenState extends ConsumerState<ServicesScreen> {
   final _search = TextEditingController();
+  final _minPriceText = TextEditingController();
+  final _maxPriceText = TextEditingController();
   Timer? _debounce;
+  Timer? _priceDebounce;
   var _term = '';
   int? _categoryId;
   bool? _active;
+  double? _minPrice;
+  double? _maxPrice;
+  String? _priceError;
   var _version = 0;
 
   @override
   void dispose() {
     _debounce?.cancel();
+    _priceDebounce?.cancel();
     _search.dispose();
+    _minPriceText.dispose();
+    _maxPriceText.dispose();
     super.dispose();
+  }
+
+  // The price range is applied once typing pauses, and only when it reads as a range.
+  void _onPriceChanged() {
+    _priceDebounce?.cancel();
+    _priceDebounce = Timer(const Duration(milliseconds: 400), () {
+      double? parse(TextEditingController c) => double.tryParse(c.text.trim().replaceAll(',', '.'));
+      final min = parse(_minPriceText);
+      final max = parse(_maxPriceText);
+      final unreadable =
+          (_minPriceText.text.trim().isNotEmpty && min == null) || (_maxPriceText.text.trim().isNotEmpty && max == null);
+
+      setState(() {
+        _priceError = unreadable
+            ? 'Unesite broj'
+            : min != null && max != null && max < min
+            ? 'Manje od „od”'
+            : null;
+        if (_priceError == null) {
+          _minPrice = min;
+          _maxPrice = max;
+        }
+      });
+    });
   }
 
   Future<void> _edit([ServiceItem? service]) async {
@@ -128,6 +161,24 @@ class _ServicesScreenState extends ConsumerState<ServicesScreen> {
                   ),
                   const SizedBox(width: 12),
                   SizedBox(
+                    width: 120,
+                    child: TextField(
+                      controller: _minPriceText,
+                      decoration: const InputDecoration(labelText: 'Cijena od'),
+                      onChanged: (_) => _onPriceChanged(),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 120,
+                    child: TextField(
+                      controller: _maxPriceText,
+                      decoration: InputDecoration(labelText: 'Cijena do', errorText: _priceError),
+                      onChanged: (_) => _onPriceChanged(),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  SizedBox(
                     width: 170,
                     child: DropdownButtonFormField<bool?>(
                       initialValue: _active,
@@ -147,8 +198,15 @@ class _ServicesScreenState extends ConsumerState<ServicesScreen> {
           const SizedBox(height: 16),
           Expanded(
             child: PagedView<ServiceItem>(
-              reloadKey: (_term, _categoryId, _active, _version),
-              fetch: (page) => repository.list(search: _term, categoryId: _categoryId, isActive: _active, page: page),
+              reloadKey: (_term, _categoryId, _active, _minPrice, _maxPrice, _version),
+              fetch: (page) => repository.list(
+                search: _term,
+                categoryId: _categoryId,
+                isActive: _active,
+                minPrice: _minPrice,
+                maxPrice: _maxPrice,
+                page: page,
+              ),
               emptyMessage: 'Nijedna usluga ne odgovara pretrazi.',
               builder: (context, items, _) => LayoutBuilder(
                 builder: (context, constraints) {

@@ -58,6 +58,12 @@ public class Appointment : BaseEntity, IAuditable, ISoftDeletable
     public DateTime? ConfirmedAtUtc { get; set; }
     public DateTime? CompletedAtUtc { get; set; }
 
+    /// <summary>
+    /// The start time the customer was last reminded of. A moved appointment no longer
+    /// matches it, so the new time gets a reminder of its own.
+    /// </summary>
+    public DateTime? ReminderSentForStartUtc { get; set; }
+
     public DateTime CreatedAtUtc { get; set; }
     public int? CreatedByUserId { get; set; }
     public DateTime? ModifiedAtUtc { get; set; }

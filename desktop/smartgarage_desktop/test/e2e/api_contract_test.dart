@@ -207,7 +207,7 @@ void main() {
       final serviceId = (await ServiceRepository(admin).list(isActive: true)).items.first.id;
 
       Future<List<Slot>> freeOn(DateTime day) async =>
-          (await appointments.slots(day, [serviceId])).where((s) => s.isAvailable).toList();
+          (await appointments.slots(day, serviceIds: [serviceId])).where((s) => s.isAvailable).toList();
 
       // Two free slots a few weeks out, so the change-window rules do not get in the way.
       var day = DateTime.now().toUtc().add(const Duration(days: 21));

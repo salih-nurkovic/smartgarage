@@ -229,11 +229,12 @@ class _CompleteDialogState extends ConsumerState<CompleteDialog> {
   );
 }
 
+/// Keyed by "yyyy-mm-dd|appointmentId".
 final _slotsProvider = FutureProvider.autoDispose.family<List<Slot>, String>((ref, key) {
-  final [day, services] = key.split('|');
-  return ref.watch(appointmentRepositoryProvider).slots(DateTime.parse(day), [
-    for (final id in services.split(',')) int.parse(id),
-  ]);
+  final [day, appointmentId] = key.split('|');
+  return ref
+      .watch(appointmentRepositoryProvider)
+      .slots(DateTime.parse(day), appointmentId: int.parse(appointmentId));
 });
 
 class RescheduleDialog extends ConsumerStatefulWidget {
@@ -305,7 +306,6 @@ class _RescheduleDialogState extends ConsumerState<RescheduleDialog> {
   @override
   Widget build(BuildContext context) {
     final date = _date;
-    final services = widget.appointment.items.map((i) => i.serviceId).join(',');
 
     return ActionDialog(
       title: 'Pomjeranje termina',
@@ -327,7 +327,7 @@ class _RescheduleDialogState extends ConsumerState<RescheduleDialog> {
           const SizedBox(height: 16),
           if (date != null)
             ref
-                .watch(_slotsProvider('${date.toIso8601String().substring(0, 10)}|$services'))
+                .watch(_slotsProvider('${date.toIso8601String().substring(0, 10)}|${widget.appointment.id}'))
                 .when(
                   loading: () => const Center(child: CircularProgressIndicator()),
                   error: (e, _) => Text(errorMessage(e)),

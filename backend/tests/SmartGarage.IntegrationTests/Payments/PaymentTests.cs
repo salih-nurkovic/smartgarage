@@ -6,8 +6,10 @@ using SmartGarage.Application.Common;
 using SmartGarage.Application.Dtos.Appointments;
 using SmartGarage.Application.Dtos.Payments;
 using SmartGarage.Application.Dtos.Vehicles;
+using SmartGarage.Application.Services;
 using SmartGarage.Contracts.Events;
 using SmartGarage.Domain.Enums;
+using SmartGarage.Infrastructure.Identity;
 using SmartGarage.Infrastructure.Persistence;
 using SmartGarage.IntegrationTests.Support;
 using Xunit;
@@ -216,6 +218,72 @@ public sealed class PaymentTests
     }
 
     [Fact]
+    public async Task Refund_CountsAsDone_OnlyOnceStripeConfirmsIt()
+    {
+        var (token, vehicle, serviceId) = await NewCustomerAsync();
+        var admin = (await _client.LoginAsync("admin")).AccessToken;
+        var completed = await _client.BookAndCompleteAsync(_factory, token, vehicle, TestData.Slot(17, 9), serviceId);
+        var intent = await (await IntentAsync(token, completed.Id)).ReadAsync<PaymentIntentResponse>();
+        var intentId = await IntentIdAsync(intent.PaymentId);
+        var url = $"/api/payments/{intent.PaymentId}/refund";
+
+        _factory.Stripe.Succeed(intentId);
+        await PaymentAsync(intent.PaymentId, token);
+
+        var total = completed.TotalPrice;
+        var part = decimal.Round(total / 2, 2);
+
+        try
+        {
+            _factory.Stripe.NextRefundStatus = "pending";
+
+            // Stripe has the request but has not returned the money yet.
+            var asked = await (await RefundAsync(url, admin, part)).ReadAsync<PaymentResponse>();
+            asked.Refunds.Should().ContainSingle().Which.Status.Should().Be(RefundStatus.Pending);
+            asked.RefundedAmount.Should().Be(0);
+            asked.PendingRefundAmount.Should().Be(part);
+            asked.RefundableAmount.Should().Be(total - part);
+            (await AppointmentAsync(completed.Id, token)).PaymentStatus.Should().Be(AppointmentPaymentStatus.Paid);
+            Published<RefundIssuedEvent>(e => e.PaymentId == intent.PaymentId).Should().BeEmpty();
+
+            // Stripe's webhook confirms it: now it is done, and the customer is told once.
+            var refundId = await RefundIdAsync(intent.PaymentId, part);
+            var confirmed = FakeStripeGateway.RefundEventFor("evt_refund_ok", refundId, intentId, "succeeded");
+            (await PostWebhookAsync(confirmed, FakeStripeGateway.ValidSignature)).StatusCode.Should().Be(HttpStatusCode.OK);
+            (await PostWebhookAsync(confirmed, FakeStripeGateway.ValidSignature)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+            var settled = await PaymentAsync(intent.PaymentId, admin);
+            settled.RefundedAmount.Should().Be(part);
+            settled.PendingRefundAmount.Should().Be(0);
+            (await AppointmentAsync(completed.Id, token)).PaymentStatus.Should().Be(AppointmentPaymentStatus.PartiallyRefunded);
+            Published<RefundIssuedEvent>(e => e.PaymentId == intent.PaymentId).Should().ContainSingle();
+
+            // A second refund Stripe refuses: found by the reconciliation job, never reported as done,
+            // and its amount can be asked for again.
+            var rest = total - part;
+            await RefundAsync(url, admin, rest);
+            _factory.Stripe.SettleRefund(await RefundIdAsync(intent.PaymentId, rest), "failed");
+
+            await using (var scope = _factory.Services.CreateAsyncScope())
+            {
+                var payments = ActivatorUtilities.CreateInstance<PaymentService>(scope.ServiceProvider, new SystemUserService());
+                await payments.ReconcileStaleAsync(CancellationToken.None);
+            }
+
+            var afterFailure = await PaymentAsync(intent.PaymentId, admin);
+            afterFailure.Refunds.Select(r => r.Status).Should().Equal(RefundStatus.Succeeded, RefundStatus.Failed);
+            afterFailure.RefundedAmount.Should().Be(part);
+            afterFailure.RefundableAmount.Should().Be(rest);
+            (await AppointmentAsync(completed.Id, token)).PaymentStatus.Should().Be(AppointmentPaymentStatus.PartiallyRefunded);
+            Published<RefundIssuedEvent>(e => e.PaymentId == intent.PaymentId).Should().ContainSingle();
+        }
+        finally
+        {
+            _factory.Stripe.NextRefundStatus = "succeeded";
+        }
+    }
+
+    [Fact]
     public async Task Payments_AreListedOnlyToTheirPayer_WhileAdministratorsSeeAllAndTheTotals()
     {
         var (token, vehicle, serviceId) = await NewCustomerAsync();
@@ -227,6 +295,15 @@ public sealed class PaymentTests
 
         var mine = await (await _client.GetAsync("/api/payments", token)).ReadAsync<PagedResult<PaymentResponse>>();
         mine.Items.Should().ContainSingle().Which.AppointmentNumber.Should().Be(completed.AppointmentNumber);
+
+        // A vehicle's history shows the payments for that vehicle only.
+        (await (await _client.GetAsync($"/api/payments?vehicleId={vehicle.Id}", token))
+                .ReadAsync<PagedResult<PaymentResponse>>())
+            .Items.Should().ContainSingle().Which.Id.Should().Be(intent.PaymentId);
+        var otherVehicle = await _client.CreateVehicleAsync(token);
+        (await (await _client.GetAsync($"/api/payments?vehicleId={otherVehicle.Id}", token))
+                .ReadAsync<PagedResult<PaymentResponse>>())
+            .Items.Should().BeEmpty();
 
         (await (await _client.GetAsync("/api/payments", stranger)).ReadAsync<PagedResult<PaymentResponse>>())
             .Items.Should().BeEmpty();
@@ -274,6 +351,18 @@ public sealed class PaymentTests
         var db = scope.ServiceProvider.GetRequiredService<SmartGarageDbContext>();
 
         return await db.Payments.Where(p => p.Id == paymentId).Select(p => p.StripePaymentIntentId).SingleAsync();
+    }
+
+    private async Task<string> RefundIdAsync(int paymentId, decimal amount)
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<SmartGarageDbContext>();
+
+        return await db.Refunds
+            .Where(r => r.PaymentId == paymentId && r.Amount == amount)
+            .OrderByDescending(r => r.Id)
+            .Select(r => r.StripeRefundId)
+            .FirstAsync();
     }
 
     private Task<HttpResponseMessage> PostWebhookAsync(string payload, string? signature)

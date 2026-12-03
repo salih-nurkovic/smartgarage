@@ -17,6 +17,7 @@ public sealed class FakeStripeGateway : IStripeGateway
     private readonly ConcurrentDictionary<string, long> _amounts = new();
     private readonly ConcurrentDictionary<string, string> _byIdempotencyKey = new();
     private readonly ConcurrentDictionary<string, StripeRefundResult> _refunds = new();
+    private readonly ConcurrentDictionary<string, StripeRefundResult> _refundsById = new();
     private int _sequence;
 
     public string PublishableKey => "pk_test_fake";
@@ -54,7 +55,30 @@ public sealed class FakeStripeGateway : IStripeGateway
         CancellationToken ct) =>
         Task.FromResult(_refunds.GetOrAdd(
             idempotencyKey,
-            _ => new StripeRefundResult($"re_fake_{Interlocked.Increment(ref _sequence)}", "succeeded")));
+            _ =>
+            {
+                var refund = new StripeRefundResult($"re_fake_{Interlocked.Increment(ref _sequence)}", NextRefundStatus);
+                _refundsById[refund.Id] = refund;
+                return refund;
+            }));
+
+    public Task<StripeRefundResult> GetRefundAsync(string refundId, CancellationToken ct) =>
+        Task.FromResult(_refundsById[refundId]);
+
+    /// <summary>What Stripe answers to the next refund request; "pending" holds it unconfirmed.</summary>
+    public string NextRefundStatus { get; set; } = "succeeded";
+
+    /// <summary>Stripe settles a refund it had left pending.</summary>
+    public void SettleRefund(string refundId, string status) =>
+        _refundsById[refundId] = _refundsById[refundId] with { Status = status };
+
+    public static string RefundEventFor(string eventId, string refundId, string paymentIntentId, string status) =>
+        JsonSerializer.Serialize(new
+        {
+            id = eventId,
+            type = "refund.updated",
+            data = new { @object = new { id = refundId, @object = "refund", payment_intent = paymentIntentId, status } },
+        });
 
     public StripeWebhookEvent ParseWebhook(string payload, string signatureHeader)
     {
@@ -65,13 +89,22 @@ public sealed class FakeStripeGateway : IStripeGateway
 
         using var document = JsonDocument.Parse(payload);
         var root = document.RootElement;
+        var data = root.GetProperty("data").GetProperty("object");
 
-        return new StripeWebhookEvent(
-            root.GetProperty("id").GetString()!,
-            root.GetProperty("type").GetString()!,
-            root.GetProperty("data").GetProperty("object").GetProperty("id").GetString(),
-            null,
-            null);
+        // Shaped like StripeGateway's mapping: a refund event names its intent separately.
+        return data.GetProperty("object").GetString() == "refund"
+            ? new StripeWebhookEvent(
+                root.GetProperty("id").GetString()!,
+                root.GetProperty("type").GetString()!,
+                data.GetProperty("payment_intent").GetString(),
+                data.GetProperty("id").GetString(),
+                data.GetProperty("status").GetString())
+            : new StripeWebhookEvent(
+                root.GetProperty("id").GetString()!,
+                root.GetProperty("type").GetString()!,
+                data.GetProperty("id").GetString(),
+                null,
+                null);
     }
 
     /// <summary>The customer completed the payment sheet and the card was charged.</summary>

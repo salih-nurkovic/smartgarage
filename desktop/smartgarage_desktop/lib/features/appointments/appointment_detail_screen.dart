@@ -175,7 +175,7 @@ class _AppointmentDetailScreenState extends ConsumerState<AppointmentDetailScree
                         label: 'Započni',
                         icon: Icons.play_arrow,
                         onPressed: !_working && a.can(AppointmentActions.start) ? () => _start(a) : null,
-                        disabledReason: blocked(AppointmentActions.start),
+                        disabledReason: a.startBlockedReason ?? blocked(AppointmentActions.start),
                       ),
                       GuardedButton(
                         label: 'Završi',

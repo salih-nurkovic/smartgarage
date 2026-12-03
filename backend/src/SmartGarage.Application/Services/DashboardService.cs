@@ -31,12 +31,18 @@ public sealed class DashboardService : IDashboardService
     private readonly IAppDbContext _db;
     private readonly ICurrentUserService _currentUser;
     private readonly IDateTimeProvider _clock;
+    private readonly IActivityService _activity;
 
-    public DashboardService(IAppDbContext db, ICurrentUserService currentUser, IDateTimeProvider clock)
+    public DashboardService(
+        IAppDbContext db,
+        ICurrentUserService currentUser,
+        IDateTimeProvider clock,
+        IActivityService activity)
     {
         _db = db;
         _currentUser = currentUser;
         _clock = clock;
+        _activity = activity;
     }
 
     public async Task<DashboardResponse> GetAsync(CancellationToken ct)
@@ -67,11 +73,12 @@ public sealed class DashboardService : IDashboardService
         return new DashboardResponse
         {
             Customers = await CustomersAsync(monthStart, ct),
-            ActiveAppointments = await ActiveAppointmentsAsync(monthStart, now, previousStart, previousEnd, ct),
+            ActiveAppointments = await ActiveAppointmentsAsync(previousEnd, ct),
             CompletedServices = await CompletedServicesAsync(monthStart, now, previousStart, previousEnd, ct),
             MonthRevenue = monthRevenue,
             RevenueByMonth = revenueByMonth,
             ServiceDistribution = await ServiceDistributionAsync(monthStart.AddMonths(-(DistributionMonths - 1)), ct),
+            RecentActivity = await _activity.GetRecentAsync(ct),
         };
     }
 
@@ -95,13 +102,10 @@ public sealed class DashboardService : IDashboardService
             : new KpiResponse(totals.All, Change(totals.All, totals.BeforeMonth));
     }
 
-    // Open appointments right now; the change is in bookings made this month against last.
-    private async Task<KpiResponse> ActiveAppointmentsAsync(
-        DateTime monthStart,
-        DateTime now,
-        DateTime previousStart,
-        DateTime previousEnd,
-        CancellationToken ct)
+    // Open appointments now against open appointments at the same point of last month: the
+    // change describes the number on the card, not the bookings made in between. An
+    // appointment was open then if it existed and had been neither completed nor cancelled.
+    private async Task<KpiResponse> ActiveAppointmentsAsync(DateTime sameMomentLastMonth, CancellationToken ct)
     {
         var counts = await _db.Set<Appointment>()
             .GroupBy(_ => 1)
@@ -110,14 +114,15 @@ public sealed class DashboardService : IDashboardService
                 Active = g.Count(a => a.Status == AppointmentStatus.Pending
                                       || a.Status == AppointmentStatus.Confirmed
                                       || a.Status == AppointmentStatus.InProgress),
-                BookedNow = g.Count(a => a.CreatedAtUtc >= monthStart && a.CreatedAtUtc < now),
-                BookedBefore = g.Count(a => a.CreatedAtUtc >= previousStart && a.CreatedAtUtc < previousEnd),
+                ActiveThen = g.Count(a => a.CreatedAtUtc < sameMomentLastMonth
+                                          && (a.CompletedAtUtc == null || a.CompletedAtUtc >= sameMomentLastMonth)
+                                          && (a.CancelledAtUtc == null || a.CancelledAtUtc >= sameMomentLastMonth)),
             })
             .SingleOrDefaultAsync(ct);
 
         return counts is null
             ? new KpiResponse(0, null)
-            : new KpiResponse(counts.Active, Change(counts.BookedNow, counts.BookedBefore));
+            : new KpiResponse(counts.Active, Change(counts.Active, counts.ActiveThen));
     }
 
     private async Task<KpiResponse> CompletedServicesAsync(

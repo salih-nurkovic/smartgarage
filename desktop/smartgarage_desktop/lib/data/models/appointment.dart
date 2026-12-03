@@ -160,6 +160,7 @@ class AppointmentDetail extends AppointmentListItem {
     required this.history,
     required this.allowedActions,
     required this.changeBlockedReason,
+    this.startBlockedReason,
   });
 
   factory AppointmentDetail.fromJson(dynamic json) {
@@ -185,6 +186,7 @@ class AppointmentDetail extends AppointmentListItem {
       history: toList(map['history'], StatusChange.fromJson),
       allowedActions: toStrings(map['allowedActions']),
       changeBlockedReason: map['changeBlockedReason'] as String?,
+      startBlockedReason: map['startBlockedReason'] as String?,
     );
   }
 
@@ -196,6 +198,9 @@ class AppointmentDetail extends AppointmentListItem {
   final List<StatusChange> history;
   final List<String> allowedActions;
   final String? changeBlockedReason;
+
+  /// Why work cannot start yet (no mechanic, or not the day of the appointment).
+  final String? startBlockedReason;
 
   int get durationMinutes => items.fold(0, (sum, item) => sum + item.durationMinutes);
 

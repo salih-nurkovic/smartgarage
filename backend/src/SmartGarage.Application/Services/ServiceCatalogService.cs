@@ -56,7 +56,7 @@ public sealed class ServiceCatalogService
     // Customers only ever see what can actually be booked. Staff see inactive services too,
     // because they are the ones who switch them back on.
     protected override IQueryable<Service> Query =>
-        IsStaff ? Db.Set<Service>() : Db.Set<Service>().Where(s => s.IsActive && s.Category.IsActive);
+        IsStaff ? Db.Set<Service>() : Db.Set<Service>().Where(ServiceAvailability.IsBookable);
 
     // A customer opening a service is a (weak) sign of interest the recommender learns from.
     public override async Task<ServiceResponse> GetByIdAsync(int id, CancellationToken ct)

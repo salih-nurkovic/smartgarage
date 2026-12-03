@@ -45,7 +45,11 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: AppColors.surface,
-      builder: (_) => _FilterSheet(initial: _filter, categories: lookup?.categories ?? const []),
+      builder: (_) => _FilterSheet(
+        initial: _filter,
+        categories: lookup?.categories ?? const [],
+        engineTypes: lookup?.engineTypes ?? const [],
+      ),
     );
     if (result != null) {
       setState(() => _filter = result.copyWith(search: _search.text));
@@ -177,23 +181,67 @@ class ServiceCard extends StatelessWidget {
 }
 
 class _FilterSheet extends StatefulWidget {
-  const _FilterSheet({required this.initial, required this.categories});
+  const _FilterSheet({required this.initial, required this.categories, required this.engineTypes});
 
   final ServiceFilter initial;
   final List<NamedItem> categories;
+  final List<NamedItem> engineTypes;
 
   @override
   State<_FilterSheet> createState() => _FilterSheetState();
 }
 
 class _FilterSheetState extends State<_FilterSheet> {
-  static const _priceLimits = [50.0, 100.0, 200.0, 500.0];
   static const _durationLimits = [60, 120, 240, 480];
 
+  late final _minPrice = TextEditingController(text: _format(widget.initial.minPrice));
+  late final _maxPrice = TextEditingController(text: _format(widget.initial.maxPrice));
   late int? _categoryId = widget.initial.categoryId;
-  late double? _maxPrice = widget.initial.maxPrice;
   late int? _maxDuration = widget.initial.maxDurationMinutes;
+  late int? _engineTypeId = widget.initial.engineTypeId;
   late ServiceSort _sort = widget.initial.sort;
+  String? _priceError;
+
+  @override
+  void dispose() {
+    _minPrice.dispose();
+    _maxPrice.dispose();
+    super.dispose();
+  }
+
+  static String _format(double? value) => value == null ? '' : value.toStringAsFixed(value % 1 == 0 ? 0 : 2);
+
+  // Empty means no limit; a comma is accepted as the decimal separator.
+  static double? _parse(String text) => double.tryParse(text.trim().replaceAll(',', '.'));
+
+  void _apply() {
+    final minText = _minPrice.text.trim();
+    final maxText = _maxPrice.text.trim();
+    final min = _parse(minText);
+    final max = _parse(maxText);
+
+    final error = (minText.isNotEmpty && (min == null || min < 0)) || (maxText.isNotEmpty && (max == null || max < 0))
+        ? 'Unesite cijenu kao broj, npr. 50 ili 49,90.'
+        : min != null && max != null && max < min
+            ? 'Cijena "do" ne može biti manja od cijene "od".'
+            : null;
+
+    if (error != null) {
+      setState(() => _priceError = error);
+      return;
+    }
+
+    Navigator.of(context).pop(
+      ServiceFilter(
+        categoryId: _categoryId,
+        minPrice: min,
+        maxPrice: max,
+        maxDurationMinutes: _maxDuration,
+        engineTypeId: _engineTypeId,
+        sort: _sort,
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -226,14 +274,38 @@ class _FilterSheetState extends State<_FilterSheet> {
               onChanged: (v) => setState(() => _categoryId = v),
             ),
             const SizedBox(height: 14),
-            DropdownButtonFormField<double?>(
-              initialValue: _maxPrice,
-              decoration: const InputDecoration(labelText: 'Najviša cijena'),
-              items: [
-                const DropdownMenuItem(child: Text('Bez ograničenja')),
-                for (final p in _priceLimits) DropdownMenuItem(value: p, child: Text('do ${p.toStringAsFixed(0)}')),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _minPrice,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: InputDecoration(labelText: 'Cijena od', errorText: _priceError == null ? null : ''),
+                    onChanged: (_) => setState(() => _priceError = null),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: TextField(
+                    controller: _maxPrice,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: InputDecoration(labelText: 'Cijena do', errorText: _priceError == null ? null : ''),
+                    onChanged: (_) => setState(() => _priceError = null),
+                  ),
+                ),
               ],
-              onChanged: (v) => setState(() => _maxPrice = v),
+            ),
+            if (_priceError case final error?) FormErrorText(error),
+            const SizedBox(height: 14),
+            DropdownButtonFormField<int?>(
+              initialValue: _engineTypeId,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Tip motora'),
+              items: [
+                const DropdownMenuItem(child: Text('Svi tipovi motora')),
+                for (final e in widget.engineTypes) DropdownMenuItem(value: e.id, child: Text(e.name)),
+              ],
+              onChanged: (v) => setState(() => _engineTypeId = v),
             ),
             const SizedBox(height: 14),
             DropdownButtonFormField<int?>(
@@ -264,14 +336,7 @@ class _FilterSheetState extends State<_FilterSheet> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: FilledButton(
-                    onPressed: () => Navigator.of(context).pop(
-                      ServiceFilter(
-                        categoryId: _categoryId,
-                        maxPrice: _maxPrice,
-                        maxDurationMinutes: _maxDuration,
-                        sort: _sort,
-                      ),
-                    ),
+                    onPressed: _apply,
                     child: const Text('Primijeni'),
                   ),
                 ),

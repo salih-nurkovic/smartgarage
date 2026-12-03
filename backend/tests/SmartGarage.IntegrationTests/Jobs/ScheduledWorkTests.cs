@@ -5,7 +5,6 @@ using SmartGarage.Application.Dtos.Appointments;
 using SmartGarage.Application.Services;
 using SmartGarage.Contracts.Events;
 using SmartGarage.Domain.Constants;
-using SmartGarage.Domain.Entities;
 using SmartGarage.Domain.Enums;
 using SmartGarage.Domain.Exceptions;
 using SmartGarage.Infrastructure.Identity;
@@ -122,28 +121,24 @@ public sealed class ScheduledWorkTests
             Reminders().Should().ContainSingle(e => e.AppointmentId == confirmed.Id);
             Reminders().Should().NotContain(e => e.AppointmentId == unconfirmed.Id, "it was never confirmed");
 
-            // The Worker turns the event into this notification; once it exists the scan skips
-            // the appointment, however often it runs.
-            await using (var scope = _factory.Services.CreateAsyncScope())
-            {
-                var db = scope.ServiceProvider.GetRequiredService<SmartGarageDbContext>();
-
-                db.Notifications.Add(new Notification
-                {
-                    UserId = customer.User.Id,
-                    Type = NotificationType.AppointmentReminder,
-                    Title = "Podsjetnik na termin",
-                    Body = "Sutra imate zakazan servis.",
-                    RelatedEntityType = nameof(Appointment),
-                    RelatedEntityId = confirmed.Id,
-                    CreatedAtUtc = DateTime.UtcNow,
-                });
-
-                await db.SaveChangesAsync();
-            }
-
+            // However often the scan runs, the same time is announced once.
             await AsSystemAsync<ReminderService, int>(s => s.SendAppointmentRemindersAsync(CancellationToken.None));
             Reminders().Should().ContainSingle(e => e.AppointmentId == confirmed.Id);
+
+            // Moved to another time: the reminder for the old time does not cover the new one.
+            var moved = start.AddHours(-1);
+            (await _client.SendJsonAsync(
+                    HttpMethod.Put,
+                    $"/api/appointments/{confirmed.Id}/reschedule",
+                    new AppointmentRescheduleRequest { NewStartUtc = moved },
+                    admin.AccessToken))
+                .EnsureSuccessStatusCode();
+
+            await AsSystemAsync<ReminderService, int>(s => s.SendAppointmentRemindersAsync(CancellationToken.None));
+            await AsSystemAsync<ReminderService, int>(s => s.SendAppointmentRemindersAsync(CancellationToken.None));
+
+            Reminders().Where(e => e.AppointmentId == confirmed.Id).Select(e => e.ScheduledStartUtc)
+                .Should().Equal(start, moved);
         }
         finally
         {

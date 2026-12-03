@@ -66,8 +66,10 @@ negativna odbijanje.
 | `MarkedDone` | Kupac označi „Već urađeno" | **1,5** |
 | `Completed` | Servis je završen (status `Completed`) | **3,0** |
 | `Reviewed` (4–5★) | Pozitivna recenzija | **2,5** |
-| `Reviewed` (1–3★) | Negativna recenzija | **−1,5** |
+| `Reviewed` (1–2★) | Negativna recenzija | **−1,5** |
 | `Cancelled` | Rezervacija je otkazana | **−1,0** |
+
+Ocjena 3★ ne upisuje signal: srednja ocjena ne govori ni o interesu ni o odbijanju.
 
 Signale osoblja i administratora sistem ne bilježi. Bilježi samo kupce, jer samo kupcima
 preporučuje.
@@ -291,7 +293,7 @@ dizel uslugu, a vodi pregled kočnica jer je od zadnjeg prošlo 15 mjeseci.
 | Klik na „Rezerviši" | Signal 1,0. U logu preporuka se ta preporuka označi kao kliknuta |
 | Rezervacija | Signal 2,0. Usluga nestaje sa liste dok je rezervacija otvorena |
 | Završen servis | Signal 3,0. Brojač intervala kreće od tog datuma i kilometraže, a usluga pada zbog kazne za nedavno urađeno |
-| „Već urađeno" | Signal 1,5. Brojač intervala kreće od tog datuma i trenutne kilometraže, a otvoreni podsjetnici za tu uslugu se zatvaraju |
+| „Već urađeno" | Signal 1,5. Brojač intervala kreće od datuma i kilometraže tog servisa, otvoreni podsjetnici za tu uslugu se zatvaraju, a sljedeći se planira od istog datuma i kilometraže |
 | Otkazivanje / loša ocjena | Negativan signal udaljava profil od te usluge i njoj sličnih |
 | Vrijeme prolazi | Stari signali slabe (poluživot 180 dana), a dospjelost raste dok usluga ne postane hitna |
 | Kilometraža se ažurira | Dospjelost po km se odmah preračunava |
@@ -307,7 +309,7 @@ sljedeći prikaz.
 |---|---|
 | `GET /api/recommendations?vehicleId=` | Lista preporuka za vozilo, sa objašnjenjem i faktorima |
 | `POST /api/recommendations/{serviceId}/clicked` | Body `{ "vehicleId" }`. Bilježi klik na „Rezerviši" |
-| `POST /api/recommendations/{serviceId}/done` | Body `{ "vehicleId", "performedAtUtc"? }`. „Već urađeno". Datum ne smije biti u budućnosti, a bez datuma se uzima današnji |
+| `POST /api/recommendations/{serviceId}/done` | Body `{ "vehicleId", "performedAtUtc"?, "performedAtMileageKm"? }`. „Već urađeno". Datum ne smije biti u budućnosti, a bez datuma se uzima današnji. Za raniji dan kilometraža je obavezna i ne smije biti veća od trenutne; za današnji se uzima trenutna |
 
 Sva tri endpointa traže ulogu Customer. Vozilo mora pripadati prijavljenom korisniku.
 
@@ -362,7 +364,8 @@ provjeravaju preko HTTP-a i stvarne baze:
 - svaka preporuka ima objašnjenje, a prikaz se upisuje u log;
 - pregled i pretraga kataloga upisuju signale, ali samo za kupca;
 - klik upisuje signal i označava log;
-- „Već urađeno" upisuje kilometražu, odbija datum u budućnosti i spušta uslugu na listi.
+- „Već urađeno" upisuje kilometražu, odbija datum u budućnosti i spušta uslugu na listi;
+- za raniji datum traži kilometražu tog dana, odbija veću od trenutne i planira sljedeći podsjetnik od njih.
 
 ---
 

@@ -144,6 +144,11 @@ class _VehicleCard extends StatelessWidget {
               label: 'Preporuke za ovo vozilo',
               onTap: () => context.push('/recommendations?vehicleId=${vehicle.id}'),
             ),
+            const SizedBox(height: 8),
+            _ActionRow(
+              label: 'Historija servisa i uplata',
+              onTap: () => context.push('/vehicles/${vehicle.id}/history'),
+            ),
           ],
         ),
       ),
