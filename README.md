@@ -327,7 +327,7 @@ Testovi su isti kao kod mobilne aplikacije: `flutter analyze`, `flutter test` i 
 
 ## Gotovi buildovi
 
-GitHub Release sadrži jednu ZIP arhivu, `fit-build-2026-11-03.zip`, sa buildovima na istim putanjama kao u projektu:
+GitHub Release sadrži jednu ZIP arhivu, `fit-build-2026-12-08.zip`, sa buildovima na istim putanjama kao u projektu:
 
 | Putanja u arhivi | Sadržaj |
 |---|---|
